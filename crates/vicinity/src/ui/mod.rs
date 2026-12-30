@@ -1,0 +1,16 @@
+//! The window and its parts.
+
+mod commands;
+mod dialogs;
+mod drawing;
+mod elements;
+mod notices;
+mod pages;
+mod palette;
+mod shell;
+mod sidebar;
+#[cfg(test)]
+mod testing;
+mod title_bar;
+
+pub use shell::{Page, Shell};
