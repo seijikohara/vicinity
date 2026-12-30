@@ -1,0 +1,363 @@
+//! The window with the title bar, the sidebar, and a page.
+
+use std::sync::Arc;
+
+use gpui_kit::{
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    component::{ActiveTheme as _, h_flex, input::InputState, v_flex},
+    div,
+    prelude::FluentBuilder as _,
+};
+use jiff::Timestamp;
+
+use super::{
+    commands, dialogs,
+    elements::copy,
+    notices,
+    pages::{DevicesPage, DiagnosisPage, WifiPage},
+};
+use crate::{
+    actions::{
+        About, CloseWindow, CopyReport, ExportDevices, Find, LargerText, MarkAllKnown, Minimize,
+        Quit, Refresh, ResetTextSize, SelectRange, ShowCommands, ShowDevices, ShowDiagnosis,
+        ShowSettings, ShowWifi, SmallerText, StopScan, TogglePause, ToggleSidebar, WINDOW_CONTEXT,
+        Zoom,
+    },
+    engine::Engine,
+    model::{Connection, Devices, DevicesEvent, Storage, Wifi, report},
+    settings::{Settings, Values},
+    theme,
+};
+
+/// The suggested name of the exported file.
+const EXPORT_NAME: &str = "Devices.csv";
+
+/// A page of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Diagnosis,
+    Devices,
+    Wifi,
+}
+
+/// The content of the window.
+pub struct Shell {
+    focus: FocusHandle,
+    page: Page,
+    pub(super) connection: Entity<Connection>,
+    pub(super) devices: Entity<Devices>,
+    pub(super) wifi: Entity<Wifi>,
+    diagnosis_page: Entity<DiagnosisPage>,
+    devices_page: Entity<DevicesPage>,
+    wifi_page: Entity<WifiPage>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Shell {
+    /// Creates the content of the window, and starts the measurements.
+    pub fn new(
+        engine: Arc<dyn Engine>,
+        storage: Storage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let connection = cx.new(|cx| Connection::new(engine.clone(), cx));
+        let devices = cx.new(|cx| Devices::new(engine.clone(), storage, connection.clone(), cx));
+        let wifi = cx.new(|cx| Wifi::new(engine, connection.clone(), cx));
+        connection.update(cx, Connection::start);
+        let subscriptions = vec![
+            cx.observe_window_appearance(window, |_, window, cx| {
+                theme::apply(window.appearance(), cx);
+            }),
+            cx.observe_global::<Settings>(|_, cx| cx.notify()),
+            cx.observe(&connection, |_, _, cx| cx.notify()),
+            cx.observe(&devices, |_, _, cx| cx.notify()),
+            cx.observe(&wifi, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&devices, window, |_, _, event, window, cx| match event {
+                DevicesEvent::Done { title, message } => {
+                    notices::done(title.clone(), message.clone(), window, cx);
+                }
+                DevicesEvent::Failed { title, message } => {
+                    notices::failed(title.clone(), message.clone(), window, cx);
+                }
+            }),
+        ];
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Self {
+            focus,
+            page: Page::default(),
+            diagnosis_page: cx.new(|cx| DiagnosisPage::new(connection.clone(), cx)),
+            devices_page: cx.new(|cx| DevicesPage::new(devices.clone(), window, cx)),
+            wifi_page: cx.new(|cx| WifiPage::new(wifi.clone(), window, cx)),
+            connection,
+            devices,
+            wifi,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Returns the measurements, so a picture can add results.
+    pub fn connection(&self) -> &Entity<Connection> {
+        &self.connection
+    }
+
+    pub fn devices(&self) -> &Entity<Devices> {
+        &self.devices
+    }
+
+    pub fn wifi(&self) -> &Entity<Wifi> {
+        &self.wifi
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// Shows a page.
+    pub fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.wifi
+            .update(cx, |wifi, cx| wifi.set_visible(page == Page::Wifi, cx));
+        if page == Page::Devices {
+            self.devices.update(cx, Devices::visit);
+        }
+        self.page_focus(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(super) fn devices_page(&self) -> &Entity<DevicesPage> {
+        &self.devices_page
+    }
+
+    #[cfg(test)]
+    pub(super) fn wifi_page(&self) -> &Entity<WifiPage> {
+        &self.wifi_page
+    }
+
+    fn page_focus(&self, cx: &App) -> FocusHandle {
+        match self.page {
+            Page::Diagnosis => self.diagnosis_page.focus_handle(cx),
+            Page::Devices => self.devices_page.focus_handle(cx),
+            Page::Wifi => self.wifi_page.focus_handle(cx),
+        }
+    }
+
+    fn view(&self) -> AnyView {
+        match self.page {
+            Page::Diagnosis => self.diagnosis_page.clone().into(),
+            Page::Devices => self.devices_page.clone().into(),
+            Page::Wifi => self.wifi_page.clone().into(),
+        }
+    }
+
+    /// Returns the search field of the page.
+    pub(super) fn search<'a>(&'a self, cx: &'a App) -> Option<&'a Entity<InputState>> {
+        match self.page {
+            Page::Diagnosis => None,
+            Page::Devices => Some(self.devices_page.read(cx).search()),
+            Page::Wifi => Some(self.wifi_page.read(cx).search()),
+        }
+    }
+
+    /// Reads the content of the page again.
+    fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        match self.page {
+            Page::Diagnosis => self.connection.update(cx, Connection::start),
+            Page::Devices => self.devices.update(cx, Devices::start_scan),
+            Page::Wifi => self.wifi.update(cx, Wifi::start_scan),
+        }
+    }
+
+    fn toggle_pause(&mut self, _: &TogglePause, _: &mut Window, cx: &mut Context<Self>) {
+        self.connection.update(cx, |connection, cx| {
+            if connection.is_paused() {
+                connection.resume(cx);
+            } else {
+                connection.pause(cx);
+            }
+        });
+    }
+
+    fn copy_report(&mut self, _: &CopyReport, window: &mut Window, cx: &mut Context<Self>) {
+        let snapshot = self.connection.read(cx).snapshot();
+        let Some(text) = snapshot.map(|snapshot| report(snapshot, Timestamp::now())) else {
+            return;
+        };
+        copy(
+            text,
+            "Copied the report",
+            "The report does not contain the name of your Wi-Fi network or your addresses.",
+            window,
+            cx,
+        );
+    }
+
+    /// Asks for a file, and writes the devices to it.
+    fn export(&mut self, _: &ExportDevices, window: &mut Window, cx: &mut Context<Self>) {
+        if self.devices.read(cx).record().is_none() {
+            notices::failed(
+                "There are no devices to export",
+                "Scan the network first.",
+                window,
+                cx,
+            );
+            return;
+        }
+        let folder = std::env::home_dir().unwrap_or_default().join("Downloads");
+        let selection = cx.prompt_for_new_path(&folder, Some(EXPORT_NAME));
+        let devices = self.devices.clone();
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(path))) = selection.await {
+                devices.update(cx, |devices, cx| devices.export(path, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Adds the commands of the app and of the window.
+    fn add_app_commands<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
+        element
+            // The app closes with its window, which also ends the measurements.
+            .on_action(|_: &Quit, window, _| window.remove_window())
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &Zoom, window, _| window.zoom_window())
+            .on_action(|_: &About, window, cx| dialogs::about(window, cx))
+            .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+                dialogs::settings(&this.devices, window, cx);
+            }))
+            .on_action(|_: &ShowCommands, window, cx| commands::show_all(window, cx))
+            .on_action(|_: &LargerText, _, cx| {
+                Settings::update(cx, |values| values.change_text_size(true));
+            })
+            .on_action(|_: &SmallerText, _, cx| {
+                Settings::update(cx, |values| values.change_text_size(false));
+            })
+            .on_action(|_: &ResetTextSize, _, cx| {
+                Settings::update(cx, Values::reset_text_size);
+            })
+            .on_action(|_: &ToggleSidebar, _, cx| {
+                Settings::update(cx, |values| values.hides_sidebar = !values.hides_sidebar);
+            })
+    }
+
+    /// Adds the commands of the pages.
+    fn add_page_commands<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
+        element
+            .on_action(cx.listener(|this, _: &ShowDiagnosis, window, cx| {
+                this.show(Page::Diagnosis, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowDevices, window, cx| {
+                this.show(Page::Devices, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowWifi, window, cx| {
+                this.show(Page::Wifi, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Find, window, cx| {
+                if let Some(search) = this.search(cx).cloned() {
+                    search.update(cx, |search, cx| search.focus(window, cx));
+                }
+            }))
+            .on_action(cx.listener(Self::refresh))
+            .on_action(cx.listener(Self::toggle_pause))
+            .on_action(cx.listener(Self::copy_report))
+            .on_action(cx.listener(Self::export))
+            .on_action(cx.listener(|this, _: &StopScan, _, cx| {
+                this.devices.update(cx, Devices::cancel_scan);
+            }))
+            .on_action(cx.listener(|this, _: &SelectRange, window, cx| {
+                commands::select_range(&this.devices, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &MarkAllKnown, _, cx| {
+                this.devices.update(cx, Devices::mark_all_known);
+            }))
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let content = v_flex()
+            .id("window")
+            .key_context(WINDOW_CONTEXT)
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground);
+        let content = Self::add_app_commands(content, cx);
+        let content = Self::add_page_commands(content, cx);
+        let shows_sidebar = !Settings::get(cx).hides_sidebar;
+        content.child(self.render_title_bar(cx)).child(
+            h_flex()
+                .items_stretch()
+                .flex_1()
+                .min_h_0()
+                .when(shows_sidebar, |this| this.child(self.render_sidebar(cx)))
+                .child(div().flex_1().min_w_0().h_full().child(self.view())),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+
+    use super::*;
+    use crate::{actions::WEBSITE, demo::DemoEngine, ui::testing::TestWindow};
+
+    fn page(test: &TestWindow, cx: &mut TestAppContext) -> Page {
+        cx.update(|cx| test.shell.read(cx).page)
+    }
+
+    #[gpui_kit::test]
+    fn the_palette_performs_a_command(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
+        test.update(cx, |window, cx| window.press("cmd-k", cx));
+        test.update(cx, |window, cx| window.input("show dev", cx));
+        test.update(cx, |window, cx| window.press("enter", cx));
+        assert!(page(&test, cx) == Page::Devices);
+        // The palette is closed, so the keys reach the page again.
+        test.update(cx, |window, cx| window.press("cmd-3", cx));
+        assert!(page(&test, cx) == Page::Wifi);
+    }
+
+    #[gpui_kit::test]
+    fn a_key_hides_the_sidebar(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
+        test.update(cx, |window, cx| {
+            window.dispatch_action(Box::new(ToggleSidebar), cx);
+        });
+        assert!(cx.update(|cx| Settings::get(cx).hides_sidebar));
+    }
+
+    #[gpui_kit::test]
+    fn the_search_field_filters_the_page(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        test.update(cx, |window, cx| window.press("cmd-f", cx));
+        test.update(cx, |window, cx| window.input("yuzu", cx));
+        test.update(cx, |window, _| {
+            assert!(window.try_find(("network", 1_usize)).is_some());
+            assert!(window.try_find(("network", 2_usize)).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_information_leads_to_the_website(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
+        test.update(cx, |window, cx| {
+            window.dispatch_action(Box::new(About), cx);
+        });
+        test.update(cx, |window, cx| window.click("website", cx));
+        assert_eq!(cx.opened_url().as_deref(), Some(WEBSITE));
+    }
+}

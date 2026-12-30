@@ -1,0 +1,187 @@
+<div align="center">
+
+<img src="docs/images/icon.png" alt="" width="112">
+
+# Vicinity
+
+**Find out where your connection fails, and what is on your network**
+
+[![CI](https://github.com/seijikohara/vicinity/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/seijikohara/vicinity/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/seijikohara/vicinity?label=release)](https://github.com/seijikohara/vicinity/releases/latest)
+[![License](https://img.shields.io/github/license/seijikohara/vicinity)](LICENSE)
+
+[Install](#install) | [User guide](docs/guide.md) | [Contribute](CONTRIBUTING.md)
+
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/diagnosis-problem-dark.png">
+  <img src="docs/images/diagnosis-problem-light.png" alt="The way from this Mac to the Internet with a problem at the provider, a chart of the response times, and a finding with three steps">
+</picture>
+
+Vicinity is a network and Wi-Fi scanner for Macs with Apple silicon.
+It is a native app, written in Rust. [GPUI](https://gpui.rs) draws the window on the GPU.
+
+- **Diagnosis:** Vicinity measures each part of your connection: signal, access point, router, name lookup, provider, and Internet. It names the part with the problem.
+- **Steps instead of numbers only:** Each finding explains the problem in plain words, shows the measured values, and lists what you can do.
+- **Devices:** A scan finds the devices on your network with their names, manufacturers, models, and services. Vicinity estimates the kind of each device and shows its reasons.
+- **New devices:** Vicinity remembers your devices and marks each device that it has never seen before. You can add names and notes.
+- **Wi-Fi channels:** A chart shows the networks nearby with the width of their channels. Vicinity recommends a channel and gives the reason.
+- **Local records:** Vicinity contains no account and no telemetry. Your devices and measurements stay on your Mac. [Privacy](#privacy) lists every connection.
+
+## Install
+
+You need a Mac with Apple silicon and macOS 14 or later.
+Vicinity does not support Macs with an Intel processor.
+Development and tests use macOS 26. Earlier versions are untested.
+
+### Install with Homebrew
+
+1. Run this command:
+
+   ```sh
+   brew install --cask seijikohara/tap/vicinity
+   ```
+
+2. [Approve the app](#approve-the-app).
+3. [Allow the local network](#allow-the-local-network).
+
+To update the app, run `brew upgrade --cask vicinity`.
+The cask contains a new release within one day.
+
+To remove the app, run `brew uninstall --cask vicinity`.
+With the option `--zap`, Homebrew also removes your settings and the records of your devices.
+
+For the nightly build, use the cask `seijikohara/tap/vicinity@nightly` instead.
+It contains the latest commit of the `develop` branch.
+A nightly build has no version for Homebrew, so `brew upgrade` skips it unless you name the cask.
+You can install only one of the two casks.
+
+### Install without Homebrew
+
+1. Download one of these builds:
+
+   | Build | Content | Download |
+   | --- | --- | --- |
+   | Release | The latest release, from the `main` branch | [`Vicinity-arm64.zip`](https://github.com/seijikohara/vicinity/releases/latest/download/Vicinity-arm64.zip) |
+   | Nightly | The latest commit of the `develop` branch | [`Vicinity-nightly-arm64.zip`](https://github.com/seijikohara/vicinity/releases/download/nightly/Vicinity-nightly-arm64.zip) |
+
+2. Open the archive, and move **Vicinity** to the **Applications** folder.
+3. [Approve the app](#approve-the-app).
+4. [Allow the local network](#allow-the-local-network).
+
+To update the app, repeat these steps. Vicinity does not update itself.
+
+### Approve the app
+
+Apple has not notarized Vicinity, so macOS blocks the first start.
+Notarization needs a paid Apple Developer account, which this project does not have.
+Approve the app only if you trust this repository:
+
+1. Open **Vicinity**. In the warning, select **Done**, not **Move to Trash**.
+2. Open **System Settings**, and select **Privacy & Security**.
+3. Scroll down to **Security**, and select **Open Anyway** next to the message about Vicinity. The button disappears about one hour after step 1.
+4. Enter your login password.
+
+macOS asks again after each update, because it cannot recognize two builds as the same app.
+[Apple describes these steps](https://support.apple.com/en-us/102445) in more detail.
+
+### Allow the local network
+
+Since macOS 15, an app needs a permission to reach the devices on your network.
+macOS asks for it when Vicinity starts to measure the connection. Select **Allow**.
+
+Without the permission, Vicinity cannot measure your router and cannot find devices.
+The page **Wi-Fi** and the measurements of the Internet still work.
+
+A second permission is optional. macOS shows the names of Wi-Fi networks only to apps that can use your location.
+Vicinity asks for this permission only after you select **Allow…** on the page **Wi-Fi**.
+The user guide explains [both permissions](docs/guide.md#change-the-permissions) and how to change them.
+
+### Verify the download
+
+GitHub signs a record of the origin of each build.
+To make sure that this repository produced your download, run this command before you open the archive:
+
+```sh
+gh attestation verify Vicinity-arm64.zip --repo seijikohara/vicinity
+```
+
+For the nightly build, use the name of its archive.
+If the command reports an error, delete the archive and download it again.
+
+## First steps
+
+The measurements start when you open the app:
+
+| Goal | Action |
+| --- | --- |
+| Find the cause of a slow connection | Press <kbd>⌘1</kbd>, and read the first finding |
+| See the values of one part | Click the part, such as **Router** |
+| Send the results to your provider | Click **Copy report**, and paste the text into a message |
+| Find the devices on your network | Press <kbd>⌘2</kbd>, and click **Scan** |
+| Name a device | Click the device, and change the name in the details |
+| See which services a device offers | Click the device, and click **Check ports** |
+| Find a better Wi-Fi channel | Press <kbd>⌘3</kbd>, and read the advice below the chart |
+| Find a command | Press <kbd>⌘K</kbd> |
+
+Scan only a network that you own or administer.
+
+The [user guide](docs/guide.md) explains all pages, the settings, and all keyboard shortcuts.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/devices-dark.png">
+  <img src="docs/images/devices-light.png" alt="The list of the devices with two new devices, and the details of a speaker">
+</picture>
+
+## Privacy
+
+Vicinity sends no measurements, no names, and no records to anyone.
+It contacts only these destinations:
+
+| Destination | Time | Content |
+| --- | --- | --- |
+| Your router | Every second | An echo request (ping) |
+| `1.1.1.1`, `8.8.8.8`, and their IPv6 addresses | Every second | An echo request. The settings contain the list of these servers. |
+| The name servers of your Mac | Every 2 seconds | A question for the address of `apple.com` |
+| `captive.apple.com` | Every 30 seconds, or every 5 seconds without a connection | An unencrypted request for a web page, which finds sign-in pages |
+| The devices on your network | Only during a scan | Short messages to at most 1,022 addresses of your own network |
+| One device that you select | Only after you click **Check ports** or **Wake** | An echo request and connections to 100 ports, or a wake message |
+
+- To stop the regular requests, click **Pause** or close the window.
+- To stop the requests to `captive.apple.com`, turn off **Look for a sign-in page** in the settings.
+- The user guide lists [the details of each request](docs/guide.md#what-vicinity-sends), also with a VPN.
+
+Vicinity stores the records of your devices in `~/Library/Application Support/Vicinity/devices.json`.
+
+## Limits
+
+- **Size of a scan:** One scan covers at most a /22 network, which has 1,022 addresses. In a larger network, select one part after the other.
+- **Missing devices:** A scan can miss a device that sleeps or that ignores all requests. Vicinity does not search the IPv6 addresses of the network one by one.
+- **Devices that left:** macOS keeps the address of a device for up to 20 minutes. During this time, a scan can still show the device.
+- **Estimated values:** The kind of a device is an estimate. Private MAC addresses do not reveal the manufacturer, and a device can change them.
+- **Names of Wi-Fi networks:** Without the location permission, macOS hides the names and the BSSIDs. The country then comes from the region in System Settings.
+- **Other Wi-Fi devices:** Vicinity shows access points. It cannot show the devices that use other Wi-Fi networks.
+- **Channel rules:** The list of the permitted channels in each country is cautious. It can omit a channel that your country permits.
+- **Router:** Vicinity does not change your router. Change the channel in the settings of the router.
+- **Company networks:** Some companies forbid scans. Ask the administrator before you scan such a network.
+- **Languages:** The app is available only in English.
+- **Not included:** Vicinity does not measure the download speed, capture packets, or search for vulnerabilities.
+
+## Prior art
+
+| Project | Idea |
+| --- | --- |
+| [iNet Network Scanner](https://inetapp.de/en/inetx.html) | A list of the devices with their services, and a way to open or wake them |
+| [Fing](https://www.fing.com) | Devices that the app recognizes, and a mark for new devices |
+| [WiFi Explorer](https://www.intuitibits.com/products/wifiexplorer/) | A chart of the Wi-Fi channels with the signal and the width of each network |
+
+Vicinity is an independent project. It contains no code from these products.
+
+## License
+
+Vicinity uses the [MIT license](LICENSE).
+The app bundle contains the licenses of all dependencies in `Contents/Resources/ThirdPartyLicenses.txt`.
+
+The names of the manufacturers come from the public registries of the [IEEE Registration Authority](https://standards.ieee.org/products-programs/regauth/).
+The app contains a shortened copy, so it does not contact the IEEE.

@@ -1,0 +1,29 @@
+[package]
+name = "vicinity"
+description = "Shows why a connection is slow, which devices share the network, and which Wi-Fi channel is free"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+env_logger.workspace = true
+futures-channel.workspace = true
+gpui-kit.workspace = true
+jiff.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+vicinity_core.workspace = true
+vicinity_macos.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+image.workspace = true
