@@ -1,0 +1,55 @@
+//! The access of Vicinity to macOS and to the network.
+//!
+//! 1. [`configuration::configuration`] returns the interfaces.
+//!    [`NetworkConfiguration::local`] is the interface to scan.
+//! 2. Before the first scan or diagnosis, [`local_network::request_access`]
+//!    makes macOS ask for the permission.
+//! 3. [`monitor::Monitor::start`] measures the connection on its own threads. It
+//!    sends a [`monitor::Snapshot`] every second. Drop the monitor to stop.
+//! 4. [`scan()`] finds the devices of a range, and [`Control`] cancels it. Pass the
+//!    result to `vicinity_core::inventory::Inventory::update`.
+//! 5. [`check_ports`] and [`wake()`] contact one device that the user selected.
+//! 6. [`wifi::state`] and [`wifi::scan`] read the radio. On the main thread,
+//!    [`location::LocationPermission`] requests the permission for the names.
+//!
+//! [`show_earlier_instance`], [`WindowFrame`], [`read_text`], and [`write_text`]
+//! serve the window of the app.
+//!
+//! [`scan()`], [`check_ports`], and [`wifi::scan`] block for several seconds, so
+//! call them on another thread. Each error text is a complete explanation for
+//! the user. No function writes files or contacts other servers than the
+//! documentation says.
+//!
+//! [`NetworkConfiguration::local`]: vicinity_core::network::NetworkConfiguration::local
+
+mod collision;
+pub mod configuration;
+mod control;
+mod defaults;
+mod echo;
+mod error;
+mod instance;
+pub mod local_network;
+pub mod location;
+mod lookup;
+pub mod monitor;
+mod neighbors;
+mod ports;
+mod scan;
+mod socket;
+#[cfg(test)]
+mod testing;
+mod wake;
+mod web;
+pub mod wifi;
+mod window_frame;
+
+pub use control::Control;
+pub use defaults::{read_text, write_text};
+pub use error::Error;
+pub use instance::show_earlier_instance;
+pub use neighbors::neighbors;
+pub use ports::{PortEvent, check_ports};
+pub use scan::{ScanPace, ScanProgress, ScanResult, scan, scan_at};
+pub use wake::wake;
+pub use window_frame::WindowFrame;

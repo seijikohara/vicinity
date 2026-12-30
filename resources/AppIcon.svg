@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The signal becomes weaker with the distance from the source. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#2E7D4F"/>
+  <defs>
+    <clipPath id="shape"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+  <g clip-path="url(#shape)" fill="#EAF6E4">
+    <circle cx="150" cy="103" r="6"/>
+    <circle cx="262" cy="103" r="9"/>
+    <circle cx="374" cy="103" r="10"/>
+    <circle cx="486" cy="103" r="10"/>
+    <circle cx="598" cy="103" r="9"/>
+    <circle cx="710" cy="103" r="6"/>
+    <circle cx="822" cy="103" r="5"/>
+    <circle cx="934" cy="103" r="5"/>
+    <circle cx="94" cy="200" r="9"/>
+    <circle cx="206" cy="200" r="13"/>
+    <circle cx="318" cy="200" r="15"/>
+    <circle cx="430" cy="200" r="16"/>
+    <circle cx="542" cy="200" r="15"/>
+    <circle cx="654" cy="200" r="13"/>
+    <circle cx="766" cy="200" r="9"/>
+    <circle cx="878" cy="200" r="5"/>
+    <circle cx="150" cy="298" r="15"/>
+    <circle cx="262" cy="298" r="20"/>
+    <circle cx="374" cy="298" r="23"/>
+    <circle cx="486" cy="298" r="23"/>
+    <circle cx="598" cy="298" r="20"/>
+    <circle cx="710" cy="298" r="15"/>
+    <circle cx="822" cy="298" r="10"/>
+    <circle cx="934" cy="298" r="5"/>
+    <circle cx="94" cy="395" r="16"/>
+    <circle cx="206" cy="395" r="23"/>
+    <circle cx="318" cy="395" r="28"/>
+    <circle cx="430" cy="395" r="31"/>
+    <circle cx="542" cy="395" r="28"/>
+    <circle cx="654" cy="395" r="23"/>
+    <circle cx="766" cy="395" r="16"/>
+    <circle cx="878" cy="395" r="10"/>
+    <circle cx="150" cy="493" r="23"/>
+    <circle cx="262" cy="493" r="31"/>
+    <circle cx="374" cy="493" r="37"/>
+    <circle cx="486" cy="493" r="37"/>
+    <circle cx="598" cy="493" r="31"/>
+    <circle cx="710" cy="493" r="23"/>
+    <circle cx="822" cy="493" r="15"/>
+    <circle cx="934" cy="493" r="9"/>
+    <circle cx="94" cy="590" r="20"/>
+    <circle cx="206" cy="590" r="28"/>
+    <circle cx="318" cy="590" r="37"/>
+    <circle cx="542" cy="590" r="37"/>
+    <circle cx="654" cy="590" r="28"/>
+    <circle cx="766" cy="590" r="20"/>
+    <circle cx="878" cy="590" r="13"/>
+    <circle cx="150" cy="687" r="23"/>
+    <circle cx="262" cy="687" r="31"/>
+    <circle cx="374" cy="687" r="37"/>
+    <circle cx="486" cy="687" r="37"/>
+    <circle cx="598" cy="687" r="31"/>
+    <circle cx="710" cy="687" r="23"/>
+    <circle cx="822" cy="687" r="15"/>
+    <circle cx="934" cy="687" r="9"/>
+    <circle cx="94" cy="785" r="16"/>
+    <circle cx="206" cy="785" r="23"/>
+    <circle cx="318" cy="785" r="28"/>
+    <circle cx="430" cy="785" r="31"/>
+    <circle cx="542" cy="785" r="28"/>
+    <circle cx="654" cy="785" r="23"/>
+    <circle cx="766" cy="785" r="16"/>
+    <circle cx="878" cy="785" r="10"/>
+    <circle cx="150" cy="882" r="15"/>
+    <circle cx="262" cy="882" r="20"/>
+    <circle cx="374" cy="882" r="23"/>
+    <circle cx="486" cy="882" r="23"/>
+    <circle cx="598" cy="882" r="20"/>
+    <circle cx="710" cy="882" r="15"/>
+    <circle cx="822" cy="882" r="10"/>
+    <circle cx="934" cy="882" r="5"/>
+  </g>
+  <circle cx="430" cy="590" r="64" fill="#FFD35C"/>
+</svg>

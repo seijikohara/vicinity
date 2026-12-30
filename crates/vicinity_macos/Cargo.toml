@@ -1,0 +1,32 @@
+[package]
+name = "vicinity_macos"
+description = "The access of Vicinity to macOS and to the network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dispatch2.workspace = true
+futures-channel.workspace = true
+libc.workspace = true
+log.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-location.workspace = true
+objc2-core-wlan.workspace = true
+objc2-foundation.workspace = true
+objc2-system-configuration.workspace = true
+raw-window-handle.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+vicinity_core.workspace = true
+
+[dev-dependencies]
+futures-executor.workspace = true

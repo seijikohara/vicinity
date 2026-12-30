@@ -1,0 +1,224 @@
+//! Commands, key bindings, and menus.
+
+use gpui_kit::{
+    Action, App, ClickEvent, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, actions,
+    component::input,
+};
+
+/// The key context of the main window.
+pub const WINDOW_CONTEXT: &str = "Vicinity";
+/// The key context of a list with rows that the user can select.
+pub const LIST_CONTEXT: &str = "VicinityList";
+
+/// The website of the project.
+pub const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
+
+actions!(
+    vicinity,
+    [
+        /// Shows the version of the app.
+        About,
+        /// Shows the settings.
+        ShowSettings,
+        /// Closes the app.
+        Quit,
+        /// Hides the window.
+        Hide,
+        /// Hides the windows of all other apps.
+        HideOthers,
+        /// Shows the windows of all apps.
+        ShowAll,
+        /// Opens the website of the project.
+        OpenWebsite,
+        /// Closes the window.
+        CloseWindow,
+        /// Moves the window to the Dock.
+        Minimize,
+        /// Resizes the window to fit the screen.
+        Zoom,
+        /// Moves the keyboard focus to the search field of the page.
+        Find,
+        /// Shows the page with the state of the connection.
+        ShowDiagnosis,
+        /// Shows the page with the devices of the network.
+        ShowDevices,
+        /// Shows the page with the Wi-Fi networks nearby.
+        ShowWifi,
+        /// Shows or hides the sidebar.
+        ToggleSidebar,
+        /// Makes the text larger.
+        LargerText,
+        /// Makes the text smaller.
+        SmallerText,
+        /// Selects the original size of the text.
+        ResetTextSize,
+        /// Scans the devices or the Wi-Fi networks, or starts the measurements
+        /// from the beginning.
+        Refresh,
+        /// Ends the scan of the devices.
+        StopScan,
+        /// Selects the addresses that a scan covers.
+        SelectRange,
+        /// Marks all devices as known.
+        MarkAllKnown,
+        /// Writes the list of the devices to a file.
+        ExportDevices,
+        /// Pauses or continues the measurements.
+        TogglePause,
+        /// Copies the state of the connection as text.
+        CopyReport,
+        /// Shows all commands.
+        ShowCommands,
+        /// Moves the selection to the next row.
+        SelectNext,
+        /// Moves the selection to the previous row.
+        SelectPrevious,
+        /// Moves the selection to the first row.
+        SelectFirst,
+        /// Moves the selection to the last row.
+        SelectLast,
+        /// Copies the main value of the selected row.
+        CopyRow,
+    ]
+);
+
+/// Registers the commands that work without a window, the keys, and the menus.
+pub fn init(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &OpenWebsite, cx| cx.open_url(WEBSITE));
+
+    let window = Some(WINDOW_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-,", ShowSettings, window),
+        KeyBinding::new("cmd-w", CloseWindow, window),
+        KeyBinding::new("cmd-m", Minimize, window),
+        KeyBinding::new("cmd-f", Find, window),
+        KeyBinding::new("cmd-1", ShowDiagnosis, window),
+        KeyBinding::new("cmd-2", ShowDevices, window),
+        KeyBinding::new("cmd-3", ShowWifi, window),
+        KeyBinding::new("alt-cmd-s", ToggleSidebar, window),
+        KeyBinding::new("cmd-=", LargerText, window),
+        // The key that types a plus sign needs Shift on most keyboards.
+        KeyBinding::new("cmd-+", LargerText, window),
+        KeyBinding::new("cmd--", SmallerText, window),
+        KeyBinding::new("cmd-0", ResetTextSize, window),
+        KeyBinding::new("cmd-r", Refresh, window),
+        KeyBinding::new("cmd-k", ShowCommands, window),
+        KeyBinding::new("cmd-.", StopScan, window),
+        KeyBinding::new("shift-cmd-p", TogglePause, window),
+        KeyBinding::new("shift-cmd-c", CopyReport, window),
+        KeyBinding::new("shift-cmd-e", ExportDevices, window),
+    ]);
+
+    let list = Some(LIST_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("down", SelectNext, list),
+        KeyBinding::new("up", SelectPrevious, list),
+        KeyBinding::new("j", SelectNext, list),
+        KeyBinding::new("k", SelectPrevious, list),
+        KeyBinding::new("home", SelectFirst, list),
+        KeyBinding::new("end", SelectLast, list),
+        KeyBinding::new("cmd-up", SelectFirst, list),
+        KeyBinding::new("cmd-down", SelectLast, list),
+        KeyBinding::new("cmd-c", CopyRow, list),
+    ]);
+    cx.set_menus(menus());
+}
+
+/// Returns a click handler that runs `action`. Buttons, menus, and keys
+/// therefore share one implementation.
+pub fn dispatch(
+    action: impl Action + Clone,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)
+}
+
+fn menus() -> Vec<Menu> {
+    let menu = |name: &'static str, items: Vec<MenuItem>| Menu::new(name).items(items);
+    vec![
+        menu(
+            "Vicinity",
+            vec![
+                MenuItem::action("About Vicinity", About),
+                MenuItem::separator(),
+                MenuItem::action("Settings…", ShowSettings),
+                MenuItem::separator(),
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Hide Vicinity", Hide),
+                MenuItem::action("Hide Others", HideOthers),
+                MenuItem::action("Show All", ShowAll),
+                MenuItem::separator(),
+                MenuItem::action("Quit Vicinity", Quit),
+            ],
+        ),
+        menu(
+            "File",
+            vec![
+                MenuItem::action("Export as CSV…", ExportDevices),
+                MenuItem::separator(),
+                MenuItem::action("Close Window", CloseWindow),
+            ],
+        ),
+        menu(
+            "Edit",
+            vec![
+                MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Find", Find),
+            ],
+        ),
+        menu(
+            "View",
+            vec![
+                MenuItem::action("Diagnosis", ShowDiagnosis),
+                MenuItem::action("Devices", ShowDevices),
+                MenuItem::action("Wi-Fi", ShowWifi),
+                MenuItem::separator(),
+                MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
+                MenuItem::separator(),
+                MenuItem::action("Larger Text", LargerText),
+                MenuItem::action("Smaller Text", SmallerText),
+                MenuItem::action("Original Text Size", ResetTextSize),
+                MenuItem::separator(),
+                MenuItem::action("All Commands…", ShowCommands),
+            ],
+        ),
+        menu(
+            "Network",
+            vec![
+                MenuItem::action("Scan or Measure Again", Refresh),
+                MenuItem::action("Stop Scan", StopScan),
+                MenuItem::action("Select Range…", SelectRange),
+                MenuItem::separator(),
+                MenuItem::action("Mark All Devices as Known", MarkAllKnown),
+                MenuItem::separator(),
+                MenuItem::action("Pause or Resume Measurements", TogglePause),
+                MenuItem::action("Copy Report", CopyReport),
+            ],
+        ),
+        menu(
+            "Window",
+            vec![
+                MenuItem::action("Minimize", Minimize),
+                MenuItem::action("Zoom", Zoom),
+            ],
+        ),
+        menu(
+            "Help",
+            vec![MenuItem::action("Vicinity on GitHub", OpenWebsite)],
+        ),
+    ]
+}

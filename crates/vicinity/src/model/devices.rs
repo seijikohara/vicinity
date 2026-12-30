@@ -1,0 +1,810 @@
+//! The devices of the network.
+
+use std::{collections::HashMap, net::IpAddr, path::PathBuf, sync::Arc};
+
+use futures_channel::mpsc;
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
+use jiff::{SignedDuration, Timestamp};
+use vicinity_core::{
+    classification::DeviceKind,
+    conflict::AddressConflict,
+    device::{Device, DeviceKey},
+    inventory::{DeviceRecord, Inventory, NetworkId, NetworkRecord},
+    network::{Interface, ScanRange},
+    ports::{COMMON_PORTS, Port},
+    vendor,
+};
+use vicinity_macos::{Control, Error, PortEvent, ScanProgress, ScanResult};
+
+use super::{Connection, Storage};
+use crate::{
+    engine::{Engine, ScanRequest},
+    format,
+    settings::Settings,
+};
+
+/// Finds the devices, and remembers them.
+pub struct Devices {
+    engine: Arc<dyn Engine>,
+    storage: Storage,
+    connection: Entity<Connection>,
+    inventory: Inventory,
+    /// Increases with each change of the inventory.
+    version: u64,
+    interface: Option<Interface>,
+    network: Option<NetworkId>,
+    /// The range that the user selected.
+    range: Option<ScanRange>,
+    scan: Option<Scan>,
+    /// The devices of the latest scan with all details.
+    found: Vec<Device>,
+    /// The networks that the app scanned since its start.
+    scanned: Vec<NetworkId>,
+    ports: HashMap<DeviceKey, PortCheck>,
+    /// Why the latest scan failed.
+    error: Option<Error>,
+    /// What the user must know about the file.
+    warning: Option<String>,
+    _subscriptions: [Subscription; 2],
+}
+
+/// A running scan.
+pub struct Scan {
+    /// The finished share, from 0 to 1.
+    pub fraction: f32,
+    control: Control,
+    _task: Task<()>,
+}
+
+/// The check of the ports of a device.
+pub struct PortCheck {
+    /// The number of finished ports.
+    pub done: usize,
+    /// The ports that accept connections.
+    pub open: Vec<Port>,
+    /// Why the check failed.
+    pub error: Option<String>,
+    /// `None` after the end of the check.
+    running: Option<(Control, Task<()>)>,
+}
+
+/// Something that the user must notice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DevicesEvent {
+    /// An operation ended.
+    Done { title: String, message: String },
+    /// An operation failed.
+    Failed { title: String, message: String },
+}
+
+impl EventEmitter<DevicesEvent> for Devices {}
+
+/// Whether a device is in the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    /// A recent scan found the device.
+    Here,
+    /// The latest scan is too old for a statement.
+    Unknown,
+    /// The device did not answer the latest scan.
+    Gone,
+}
+
+/// The time in which the result of a scan describes the present.
+const FRESH: SignedDuration = SignedDuration::from_mins(15);
+
+/// A row of the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceEntry {
+    pub key: DeviceKey,
+    pub name: String,
+    pub kind: DeviceKind,
+    pub vendor: Option<String>,
+    /// The IPv4 address, or else the first address.
+    pub address: Option<IpAddr>,
+    pub presence: Presence,
+    pub is_new: bool,
+    /// `None` for a device that the running scan found.
+    pub last_seen: Option<Timestamp>,
+    pub is_this_mac: bool,
+    /// Whether another device uses the same address.
+    pub has_conflict: bool,
+}
+
+impl PortCheck {
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+}
+
+/// Returns the address that the user recognizes best.
+fn main_address(addresses: &[IpAddr]) -> Option<IpAddr> {
+    let ipv4 = addresses.iter().find(|address| address.is_ipv4());
+    ipv4.or(addresses.first()).copied()
+}
+
+fn mac_vendor(key: &DeviceKey) -> Option<String> {
+    match key {
+        DeviceKey::Mac(mac) => vendor(*mac).map(str::to_owned),
+        DeviceKey::Address(_) => None,
+    }
+}
+
+/// Returns the current interface if it is still in the network of `expected`.
+///
+/// Call the function directly before an operation sends messages. The list shows
+/// an earlier network if the network changed during a pause of the measurements.
+fn current_interface(engine: &dyn Engine, expected: &Interface) -> Result<Interface, Error> {
+    let configuration = engine.configuration()?;
+    let current = configuration.local().cloned();
+    current
+        .filter(|current| current.is_same_network(expected))
+        .ok_or(Error::NetworkChanged)
+}
+
+impl Devices {
+    pub fn new(
+        engine: Arc<dyn Engine>,
+        mut storage: Storage,
+        connection: Entity<Connection>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let loaded = storage.load();
+        let subscriptions = [
+            cx.observe(&connection, |this, connection, cx| {
+                let configuration = connection
+                    .read(cx)
+                    .snapshot()
+                    .map(|snapshot| snapshot.configuration.local().cloned());
+                if let Some(interface) = configuration {
+                    this.set_interface(interface, cx);
+                }
+            }),
+            cx.on_app_quit(|this, _| {
+                // The last change can be on its way to the file.
+                if let Err(error) = this.storage.save(&this.inventory, this.version) {
+                    log::error!("the devices are not saved: {error}");
+                }
+                async {}
+            }),
+        ];
+        let mut devices = Self {
+            engine,
+            storage,
+            connection,
+            inventory: loaded.inventory,
+            version: 0,
+            interface: None,
+            network: None,
+            range: None,
+            scan: None,
+            found: Vec::new(),
+            scanned: Vec::new(),
+            ports: HashMap::new(),
+            error: None,
+            warning: loaded.warning,
+            _subscriptions: subscriptions,
+        };
+        devices.read_configuration(cx);
+        devices
+    }
+
+    /// Reads the configuration, because the measurements can be paused.
+    fn read_configuration(&mut self, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        let reading = cx.background_spawn(async move { engine.configuration() });
+        cx.spawn(async move |this, cx| {
+            let result = reading.await;
+            // The window can be closed.
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(configuration) => this.set_interface(configuration.local().cloned(), cx),
+                Err(error) => log::warn!("the network configuration is not available: {error}"),
+            });
+        })
+        .detach();
+    }
+
+    fn set_interface(&mut self, interface: Option<Interface>, cx: &mut Context<Self>) {
+        let has_changed = match (&self.interface, &interface) {
+            (Some(before), Some(after)) => !before.is_same_network(after),
+            (before, after) => before.is_some() || after.is_some(),
+        };
+        self.interface = interface;
+        if has_changed {
+            self.stop_scan();
+            self.network = None;
+            self.range = None;
+            self.found.clear();
+            self.ports.clear();
+            self.error = None;
+            cx.notify();
+        }
+        // The address table contains the router only after the first contact.
+        if has_changed || matches!(self.network, Some(NetworkId::Range(_))) {
+            self.identify(cx);
+        }
+    }
+
+    fn identify(&mut self, cx: &mut Context<Self>) {
+        let Some(interface) = self.interface.clone() else {
+            return;
+        };
+        let engine = self.engine.clone();
+        let index = interface.index;
+        let task = cx.background_spawn(async move { engine.network(&interface) });
+        cx.spawn(async move |this, cx| {
+            let network = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let is_current = this.interface.as_ref().map(|other| other.index) == Some(index);
+                if is_current && network.is_some() && network != this.network {
+                    this.network = network;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn interface(&self) -> Option<&Interface> {
+        self.interface.as_ref()
+    }
+
+    /// Returns all ranges that a scan can cover.
+    pub fn ranges(&self) -> Vec<ScanRange> {
+        let networks = self.interface.iter().flat_map(|interface| &interface.ipv4);
+        networks.flat_map(|network| network.ranges()).collect()
+    }
+
+    /// Returns the range of the next scan.
+    pub fn range(&self) -> Option<ScanRange> {
+        let network = self.interface.as_ref()?.ipv4.first()?;
+        Some(self.range.unwrap_or_else(|| network.default_range()))
+    }
+
+    /// Describes a range, such as "192.168.4.0/24".
+    pub fn range_label(&self, range: ScanRange) -> String {
+        let networks = self.interface.iter().flat_map(|interface| &interface.ipv4);
+        networks
+            .into_iter()
+            .find(|network| network.ranges().eq([range]))
+            .map_or_else(|| range.to_string(), ToString::to_string)
+    }
+
+    pub fn select_range(&mut self, range: ScanRange, cx: &mut Context<Self>) {
+        self.range = Some(range);
+        cx.notify();
+    }
+
+    /// Scans a network again that the user already scanned, if the settings
+    /// permit it. Call the function when the page appears.
+    pub fn visit(&mut self, cx: &mut Context<Self>) {
+        let is_allowed = Settings::get(cx).scans_automatically;
+        if is_allowed && self.record().is_some() && !self.is_scanned() {
+            self.start_scan(cx);
+        }
+    }
+
+    /// Returns whether the app scanned the network since its start.
+    pub fn is_scanned(&self) -> bool {
+        let network = self.network.as_ref();
+        network.is_some_and(|network| self.scanned.contains(network))
+    }
+
+    pub fn start_scan(&mut self, cx: &mut Context<Self>) {
+        if self.scan.is_some() {
+            return;
+        }
+        let (Some(interface), Some(range)) = (self.interface.clone(), self.range()) else {
+            return;
+        };
+        self.error = None;
+        let pace = Settings::get(cx).pace.into();
+        let control = Control::default();
+        let (sender, mut progress) = mpsc::unbounded();
+        let work = cx.background_spawn({
+            let (engine, control) = (self.engine.clone(), control.clone());
+            async move {
+                let request = ScanRequest {
+                    interface: current_interface(&*engine, &interface)?,
+                    range,
+                    pace,
+                };
+                engine.scan(&request, &control, &mut |progress| {
+                    // The receiver is gone after the network changed.
+                    let _ = sender.unbounded_send(progress);
+                })
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            while let Ok(progress) = progress.recv().await {
+                let _ = this.update(cx, |this, cx| this.advance(progress, cx));
+            }
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_scan(result, Timestamp::now(), cx)
+            });
+        });
+        self.scan = Some(Scan {
+            fraction: 0.,
+            control,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    fn advance(&mut self, progress: ScanProgress, cx: &mut Context<Self>) {
+        if let Some(scan) = &mut self.scan {
+            scan.fraction = progress.fraction;
+            self.found = progress.devices;
+            cx.notify();
+        }
+    }
+
+    /// Adds the result of a scan to the remembered devices.
+    pub fn finish_scan(
+        &mut self,
+        result: Result<ScanResult, Error>,
+        now: Timestamp,
+        cx: &mut Context<Self>,
+    ) {
+        self.scan = None;
+        match result {
+            Ok(result) => {
+                let name = self.network_name(cx);
+                self.inventory.update(
+                    &result.network,
+                    name.as_deref(),
+                    &result.devices,
+                    result.coverage,
+                    now,
+                );
+                if !self.scanned.contains(&result.network) {
+                    self.scanned.push(result.network.clone());
+                }
+                self.network = Some(result.network);
+                self.found = result.devices;
+                self.save(cx);
+            }
+            Err(Error::Canceled) => {}
+            Err(error @ Error::NetworkChanged) => {
+                self.leave_network("Vicinity did not scan the network".into(), &error, cx);
+            }
+            Err(error) => {
+                log::warn!("the scan failed: {error}");
+                self.error = Some(error);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Tells the user why an operation sent nothing, and shows the current
+    /// network.
+    fn leave_network(&mut self, title: String, error: &Error, cx: &mut Context<Self>) {
+        cx.emit(DevicesEvent::Failed {
+            title,
+            message: error.to_string(),
+        });
+        self.read_configuration(cx);
+    }
+
+    fn network_name(&self, cx: &Context<Self>) -> Option<String> {
+        let snapshot = self.connection.read(cx).snapshot();
+        let ssid = snapshot.and_then(|snapshot| snapshot.wifi.as_ref()?.ssid.clone());
+        ssid.or_else(|| Some(self.interface.as_ref()?.display_name.clone()))
+    }
+
+    /// Ends the scan. The devices so far stay in the list.
+    pub fn cancel_scan(&mut self, cx: &mut Context<Self>) {
+        if let Some(scan) = &self.scan {
+            scan.control.cancel();
+            cx.notify();
+        }
+    }
+
+    /// Ends the scan, and ignores its result.
+    fn stop_scan(&mut self) {
+        if let Some(scan) = self.scan.take() {
+            scan.control.cancel();
+        }
+    }
+
+    pub fn scan(&self) -> Option<&Scan> {
+        self.scan.as_ref()
+    }
+
+    pub fn error(&self) -> Option<&Error> {
+        self.error.as_ref()
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
+    /// Returns what the app remembers about the current network.
+    pub fn record(&self) -> Option<&NetworkRecord> {
+        self.inventory.network(self.network.as_ref()?)
+    }
+
+    pub fn device(&self, key: &DeviceKey) -> Option<&DeviceRecord> {
+        self.record()?.device(key)
+    }
+
+    /// Returns the details of the latest scan.
+    pub fn details(&self, key: &DeviceKey) -> Option<&Device> {
+        self.found.iter().find(|device| device.key() == *key)
+    }
+
+    /// Returns the number of devices that the latest scan found so far.
+    pub fn found_count(&self) -> usize {
+        self.found.len()
+    }
+
+    pub fn conflicts<'a>(&self, cx: &'a App) -> &'a [AddressConflict] {
+        let snapshot = self.connection.read(cx).snapshot();
+        snapshot.map_or(&[], |snapshot| &snapshot.measurements.conflicts)
+    }
+
+    pub fn new_count(&self) -> usize {
+        self.record()
+            .map_or(0, |record| record.unknown_devices().count())
+    }
+
+    fn presence(&self, record: &DeviceRecord, now: Timestamp) -> Presence {
+        if self.scan.is_some() && self.details(&record.key).is_some() {
+            Presence::Here
+        } else if !record.is_present {
+            Presence::Gone
+        } else if now.duration_since(record.last_seen) < FRESH {
+            Presence::Here
+        } else {
+            Presence::Unknown
+        }
+    }
+
+    /// Returns the rows of the list in the order of the first scan.
+    pub fn entries(&self, now: Timestamp, cx: &App) -> Vec<DeviceEntry> {
+        let conflicts = self.conflicts(cx);
+        let has_conflict = |addresses: &[IpAddr]| {
+            conflicts
+                .iter()
+                .any(|conflict| addresses.contains(&conflict.address))
+        };
+        let records = self.record().map_or(&[][..], |record| &record.devices);
+        let known = records.iter().map(|record| {
+            let details = self.details(&record.key);
+            DeviceEntry {
+                key: record.key,
+                name: record.display_name().to_owned(),
+                kind: record.display_kind(),
+                vendor: details
+                    .and_then(|device| device.manufacturer.clone().or(device.vendor.clone()))
+                    .or_else(|| mac_vendor(&record.key)),
+                address: main_address(&record.addresses),
+                presence: self.presence(record, now),
+                is_new: !record.is_known,
+                last_seen: Some(record.last_seen),
+                is_this_mac: details.is_some_and(|device| device.is_this_mac),
+                has_conflict: has_conflict(&record.addresses),
+            }
+        });
+        // The running scan found these devices for the first time.
+        let is_known = |device: &&Device| self.device(&device.key()).is_some();
+        let found = self
+            .found
+            .iter()
+            .filter(|device| !is_known(device))
+            .map(|device| DeviceEntry {
+                key: device.key(),
+                name: device.label(),
+                kind: device.kind(),
+                vendor: device.manufacturer.clone().or(device.vendor.clone()),
+                address: main_address(&device.addresses),
+                presence: Presence::Here,
+                is_new: false,
+                last_seen: None,
+                is_this_mac: device.is_this_mac,
+                has_conflict: has_conflict(&device.addresses),
+            });
+        known.chain(found).collect()
+    }
+
+    /// Changes what the user decided about a device.
+    pub fn edit(
+        &mut self,
+        key: &DeviceKey,
+        change: impl FnOnce(&mut DeviceRecord),
+        cx: &mut Context<Self>,
+    ) {
+        let network = self.network.clone();
+        let record =
+            network.and_then(|network| self.inventory.network_mut(&network)?.device_mut(key));
+        if let Some(record) = record {
+            let before = record.clone();
+            change(record);
+            if *record != before {
+                self.save(cx);
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn mark_all_known(&mut self, cx: &mut Context<Self>) {
+        let network = self.network.clone();
+        if let Some(record) = network.and_then(|network| self.inventory.network_mut(&network)) {
+            for device in &mut record.devices {
+                device.is_known = true;
+            }
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
+    /// Removes a device from the list. The device is new if it appears again.
+    pub fn forget(&mut self, key: &DeviceKey, cx: &mut Context<Self>) {
+        let network = self.network.clone();
+        if let Some(record) = network.and_then(|network| self.inventory.network_mut(&network)) {
+            record.forget(key);
+            self.found.retain(|device| device.key() != *key);
+            self.ports.remove(key);
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
+    /// Removes the devices of all networks.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.stop_scan();
+        self.inventory = Inventory::default();
+        self.found.clear();
+        self.scanned.clear();
+        self.ports.clear();
+        self.save(cx);
+        cx.notify();
+    }
+
+    pub fn has_records(&self) -> bool {
+        !self.inventory.networks.is_empty()
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        self.version += 1;
+        let (storage, inventory, version) =
+            (self.storage.clone(), self.inventory.clone(), self.version);
+        let saving = cx.background_spawn(async move { storage.save(&inventory, version) });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = saving.await {
+                log::error!("the devices are not saved: {error}");
+                let _ = this.update(cx, |_, cx| {
+                    cx.emit(DevicesEvent::Failed {
+                        title: "The change is not saved".to_owned(),
+                        message: format!("macOS did not write the file: {error}"),
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn port_check(&self, key: &DeviceKey) -> Option<&PortCheck> {
+        self.ports.get(key)
+    }
+
+    /// Asks one device for its open ports.
+    pub fn check_ports(&mut self, key: DeviceKey, cx: &mut Context<Self>) {
+        let (Some(interface), Some(record)) = (self.interface.clone(), self.device(&key)) else {
+            return;
+        };
+        let Some(address) = main_address(&record.addresses) else {
+            return;
+        };
+        let name = record.display_name().to_owned();
+        let mac = match key {
+            DeviceKey::Mac(mac) => Some(mac),
+            DeviceKey::Address(_) => None,
+        };
+        let control = Control::default();
+        let (sender, mut events) = mpsc::unbounded();
+        let work = cx.background_spawn({
+            let (engine, control) = (self.engine.clone(), control.clone());
+            async move {
+                let interface = current_interface(&*engine, &interface)?;
+                engine.check_ports(&interface, address, mac, &control, &mut |event| {
+                    let _ = sender.unbounded_send(event);
+                })
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(check) = this.ports.get_mut(&key) {
+                        match event {
+                            PortEvent::Open(port) => check.open.push(port),
+                            PortEvent::Checked { done, .. } => check.done = done,
+                        }
+                        check.open.sort_by_key(|port| port.number);
+                        cx.notify();
+                    }
+                });
+            }
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error @ Error::NetworkChanged) = &result {
+                    this.ports.remove(&key);
+                    let title = format!("Vicinity did not check the ports of {name}");
+                    this.leave_network(title, error, cx);
+                }
+                if let Some(check) = this.ports.get_mut(&key) {
+                    check.running = None;
+                    match result {
+                        Ok(open) => {
+                            check.done = COMMON_PORTS.len();
+                            check.open = open;
+                        }
+                        Err(Error::Canceled) => {}
+                        Err(error) => check.error = Some(error.to_string()),
+                    }
+                    cx.notify();
+                }
+            });
+        });
+        let check = PortCheck {
+            done: 0,
+            open: Vec::new(),
+            error: None,
+            running: Some((control, task)),
+        };
+        self.ports.insert(key, check);
+        cx.notify();
+    }
+
+    pub fn cancel_port_check(&mut self, key: &DeviceKey) {
+        if let Some((control, _)) = self.ports.get(key).and_then(|check| check.running.as_ref()) {
+            control.cancel();
+        }
+    }
+
+    /// Sends the message that wakes a sleeping device.
+    pub fn wake(&mut self, key: DeviceKey, cx: &mut Context<Self>) {
+        let (Some(interface), DeviceKey::Mac(mac)) = (self.interface.clone(), key) else {
+            return;
+        };
+        let name = self
+            .device(&key)
+            .map(|record| record.display_name().to_owned())
+            .unwrap_or_default();
+        let engine = self.engine.clone();
+        let work = cx.background_spawn(async move {
+            let interface = current_interface(&*engine, &interface)?;
+            engine.wake(&interface, mac)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(Error::NetworkChanged) = &result {
+                    this.read_configuration(cx);
+                }
+                cx.emit(match result {
+                    Ok(()) => DevicesEvent::Done {
+                        title: format!("Sent a wake message to {name}"),
+                        message: "The device needs about a minute. It answers only if its \
+                                  settings permit it to wake for the network."
+                            .to_owned(),
+                    },
+                    Err(error) => DevicesEvent::Failed {
+                        title: format!("Vicinity cannot wake {name}"),
+                        message: error.to_string(),
+                    },
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Writes the list to a file.
+    pub fn export(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let text = csv(self.record().map_or(&[][..], |record| &record.devices));
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let work = cx.background_spawn(async move { std::fs::write(path, text) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |_, cx| {
+                cx.emit(match result {
+                    Ok(()) => DevicesEvent::Done {
+                        title: format!("Exported {name}"),
+                        message: String::new(),
+                    },
+                    Err(error) => DevicesEvent::Failed {
+                        title: format!("Vicinity cannot write {name}"),
+                        message: format!("{error}. Select another folder."),
+                    },
+                });
+            });
+        })
+        .detach();
+    }
+}
+
+/// Returns the devices as a table with commas.
+pub fn csv(devices: &[DeviceRecord]) -> String {
+    let header = [
+        "Name",
+        "Kind",
+        "Vendor",
+        "Addresses",
+        "MAC address",
+        "State",
+        "First seen",
+        "Last seen",
+        "Notes",
+    ];
+    let rows = devices.iter().map(|device| {
+        let mac = match device.key {
+            DeviceKey::Mac(mac) => mac.to_string(),
+            DeviceKey::Address(_) => String::new(),
+        };
+        let addresses: Vec<_> = device.addresses.iter().map(ToString::to_string).collect();
+        [
+            device.display_name().to_owned(),
+            device.display_kind().name().to_owned(),
+            mac_vendor(&device.key).unwrap_or_default(),
+            addresses.join(" "),
+            mac,
+            if device.is_present { "Here" } else { "Gone" }.to_owned(),
+            format::date_time(device.first_seen),
+            format::date_time(device.last_seen),
+            device.notes.clone().unwrap_or_default(),
+        ]
+    });
+    let line = |fields: &[String]| {
+        let fields: Vec<_> = fields.iter().map(|field| csv_field(field)).collect();
+        fields.join(",") + "\r\n"
+    };
+    std::iter::once(header.map(str::to_owned))
+        .chain(rows)
+        .map(|fields| line(&fields))
+        .collect()
+}
+
+fn csv_field(text: &str) -> String {
+    // A spreadsheet runs a text with such a start as a formula. The device
+    // chooses its own name, so the name can be an attack.
+    let is_formula = text.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let text = if is_formula {
+        format!("'{text}")
+    } else {
+        text.to_owned()
+    };
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_protects_special_characters() {
+        assert_eq!(csv_field("Printer"), "Printer");
+        assert_eq!(
+            csv_field("Mina's \"Mac\", old"),
+            "\"Mina's \"\"Mac\"\", old\""
+        );
+        assert_eq!(csv_field("=1+1"), "'=1+1");
+        assert_eq!(csv(&[]).lines().count(), 1);
+    }
+
+    #[test]
+    fn a_table_has_a_line_for_each_device() {
+        let inventory = crate::demo::inventory();
+        let devices = &inventory.networks[0].devices;
+        let table = csv(devices);
+        assert_eq!(table.lines().count(), devices.len() + 1);
+        assert!(table.contains("Living room"));
+    }
+}
