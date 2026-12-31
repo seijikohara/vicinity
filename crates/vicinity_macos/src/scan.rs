@@ -1067,7 +1067,7 @@ mod tests {
     use vicinity_core::network::{Ipv4Network, Ipv6Network};
 
     use super::*;
-    use crate::testing::{answers_itself, loopback};
+    use crate::testing::loopback;
 
     /// A network in which some addresses answer. No message leaves the test.
     struct FakeNetwork {
@@ -1443,12 +1443,27 @@ mod tests {
         let interface = ipv6_loopback("fe80::9");
         let echo = EchoSocket::open(ALL_NODES.into(), Some(interface.index)).unwrap();
         let found = find_over_ipv6(&interface, &echo, &Control::default()).unwrap();
-        let expected: &[Ipv6Addr] = if answers_itself() {
-            &["fe80::1".parse().unwrap()]
-        } else {
-            &[]
-        };
-        assert_eq!(found, expected);
+        // The settings of the firewall decide whether this Mac answers. The tests
+        // of the socket check the answers with invented messages.
+        let device: Ipv6Addr = "fe80::1".parse().unwrap();
+        assert!(found.iter().all(|address| *address == device), "{found:?}");
+    }
+
+    #[test]
+    fn refuses_the_answer_of_another_device_over_ipv6() {
+        let address = |text: &str| text.parse::<Ipv6Addr>().unwrap();
+        let (device, impostor) = (address("fe80::1"), address("fe80::66"));
+        let mut network = FakeNetwork::new(&[]);
+        network.impostor = Some(impostor);
+        let table = [Neighbor {
+            address: device.into(),
+            mac: MacAddress::new([0x00, 0x03, 0x93, 0, 0, 1]),
+        }];
+        let interface = ipv6_loopback("fe80::9");
+        let answers = find_with_table(&interface, &network, &Control::default(), &table).unwrap();
+        // The device itself gave no answer, so the scan asked it again.
+        assert_eq!(network.count_requests(device.into()), PASSES);
+        assert_eq!(answers.latencies, BTreeMap::new());
     }
 
     #[test]
