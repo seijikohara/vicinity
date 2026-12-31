@@ -1,5 +1,5 @@
-//! The invented interfaces of this Mac. All addresses belong to the ranges for
-//! documentation.
+//! The invented interfaces of this Mac. The connected interfaces have the
+//! addresses of the other pictures.
 
 use std::{
     net::{Ipv4Addr, Ipv6Addr},
@@ -11,6 +11,8 @@ use vicinity_core::{
     interfaces::{InterfaceDetails, InterfaceReading, InterfaceState, Lease, Traffic},
     network::{Interface, InterfaceKind, Ipv4Network, Ipv6Network, NetworkConfiguration},
 };
+
+use super::{interface, office_interface};
 
 /// The time between two readings.
 const INTERVAL: Duration = Duration::from_secs(2);
@@ -64,20 +66,17 @@ pub fn interface_reading(start: Instant, round: u32) -> InterfaceReading {
     use InterfaceKind::{Ethernet, Loopback, Other, Vpn, WiFi};
     use InterfaceState::{Connected, NoAddress, NotConnected, Off};
     let time = u64::from(round);
-    let router = Ipv4Addr::new(192, 0, 2, 1);
 
     let mut wifi = details(("Wi-Fi", "en0"), 9, WiFi, Connected);
+    wifi.interface = interface();
     let temporary: Ipv6Addr = ipv6("2001:db8:4:0:5c1d:7e02:93ab:41f6").address;
-    wifi.interface.ipv4 = vec![ipv4([192, 0, 2, 23], 24)];
-    wifi.interface.ipv6 = vec![
-        ipv6("fe80::4c6:21ff:fe08:9a23"),
-        ipv6("2001:db8:4::23"),
-        ipv6(&temporary.to_string()),
-    ];
+    let link_local = ipv6("fe80::4c6:21ff:fe08:9a23");
+    wifi.interface.ipv6.insert(0, link_local);
+    wifi.interface.ipv6.push(ipv6(&temporary.to_string()));
     wifi.temporary = vec![temporary];
-    wifi.interface.router = Some(router);
     wifi.interface.ipv6_router = Some(ipv6("fe80::1").address);
-    wifi.interface.dns_servers = vec![router.into(), ipv6("2001:db8:4::1").address.into()];
+    let name_server = ipv6("2001:db8:4::1").address;
+    wifi.interface.dns_servers.push(name_server.into());
     wifi.search_domains = vec!["home.example".into()];
     wifi.lease = Some(Lease::Until(SystemTime::now() + LEASE));
     wifi.link_speed = Some(864_000_000);
@@ -88,9 +87,13 @@ pub fn interface_reading(start: Instant, round: u32) -> InterfaceReading {
     });
 
     let mut cable = details(("USB 10/100/1000 LAN", "en7"), 14, Ethernet, Connected);
-    cable.interface.ipv4 = vec![ipv4([198, 51, 100, 40], 24)];
-    cable.interface.router = Some(Ipv4Addr::new(198, 51, 100, 1));
-    cable.interface.dns_servers = vec![Ipv4Addr::new(198, 51, 100, 1).into()];
+    cable.interface = Interface {
+        // Each interface has another hardware address.
+        mac: cable.interface.mac,
+        ..office_interface()
+    };
+    let router = cable.interface.router;
+    cable.interface.dns_servers = router.map(Into::into).into_iter().collect();
     cable.lease = Some(Lease::Unlimited);
     cable.link_speed = Some(1_000_000_000);
     cable.traffic = Some(Traffic {
@@ -100,7 +103,7 @@ pub fn interface_reading(start: Instant, round: u32) -> InterfaceReading {
     });
 
     let mut vpn = details(("VPN", "utun4"), 20, Vpn, Connected);
-    vpn.interface.ipv4 = vec![ipv4([198, 51, 100, 200], 32)];
+    vpn.interface.ipv4 = vec![ipv4([10, 99, 0, 6], 32)];
     vpn.mtu = Some(1_400);
     vpn.traffic = Some(Traffic {
         received: 73_800_000 + 400 * time,
@@ -143,10 +146,10 @@ pub fn problem_reading(start: Instant, round: u32) -> InterfaceReading {
     let mut reading = interface_reading(start, round);
     for details in &mut reading.interfaces {
         if details.interface.name == "en7" {
-            let router = Ipv4Addr::new(192, 0, 2, 1);
-            details.interface.ipv4 = vec![ipv4([192, 0, 2, 40], 24)];
-            details.interface.router = Some(router);
-            details.interface.dns_servers = vec![router.into()];
+            let home = interface();
+            details.interface.ipv4 = vec![ipv4([192, 168, 4, 40], 24)];
+            details.interface.router = home.router;
+            details.interface.dns_servers = home.dns_servers;
             details.traffic = details.traffic.map(|traffic| Traffic {
                 receive_errors: 1_204 + 7 * u64::from(round),
                 send_errors: 3,

@@ -506,9 +506,9 @@ mod tests {
     fn a_click_copies_a_value(cx: &mut TestAppContext) {
         let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
         test.update(cx, |window, cx| window.click("en0-network-0", cx));
-        assert_eq!(clipboard(cx), "192.0.2.23");
+        assert_eq!(clipboard(cx), "192.168.4.23");
         test.update(cx, |window, cx| window.click("en0-link-0", cx));
-        assert_eq!(clipboard(cx), "02:00:5e:10:00:09");
+        assert_eq!(clipboard(cx), "3c:22:fb:01:02:03");
     }
 
     #[gpui_kit::test]
@@ -521,12 +521,12 @@ mod tests {
         assert_eq!(lines[0], "Wi-Fi (en0)");
         for line in [
             "State: Connected, main connection",
-            "IPv4: 192.0.2.23/24, Public",
+            "IPv4: 192.168.4.23/24, Private",
             "IPv6: 2001:db8:4:0:5c1d:7e02:93ab:41f6/64, Temporary",
-            "Router: 192.0.2.1",
+            "Router: 192.168.4.1",
             "Name server: 2001:db8:4::1",
             "Search domain: home.example",
-            "MAC: 02:00:5e:10:00:09",
+            "MAC: 3c:22:fb:01:02:03",
             "Link speed: 864 Mbit/s",
             "MTU: 1,500 bytes",
             "Received: 48.2 GB, 9.2 Mbit/s",
@@ -551,7 +551,7 @@ mod tests {
             text.contains("Problem: The number of errors keeps rising"),
             "{text}"
         );
-        assert!(text.contains("has the same range 192.0.2.0/24"), "{text}");
+        assert!(text.contains("has the same range 192.168.4.0/24"), "{text}");
         assert!(text.contains("Errors: 1,225 received, 3 sent"), "{text}");
     }
 
