@@ -1,9 +1,14 @@
 //! The pages of the window, and the current network.
 
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, tag::Tag, v_flex},
+    App, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    component::{
+        Icon, Sizable as _, StyledExt as _, h_flex,
+        sidebar::{Sidebar, SidebarCollapsible, SidebarMenu, SidebarMenuItem},
+        tag::Tag,
+        v_flex,
+    },
     div,
     prelude::FluentBuilder as _,
     px, rems,
@@ -15,12 +20,13 @@ use vicinity_core::{
 
 use super::{
     Page, Shell,
-    elements::{badge, caption, quiet_icon, tab_stop},
+    elements::{badge, caption, quiet_icon},
 };
 use crate::{
     assets::IconName,
     format,
-    theme::{BODY, CAPTION, health_color, tabular},
+    model::{Connection, Devices},
+    theme::{BODY, health_color, tabular},
 };
 
 /// The width that shows the name of the network in most cases.
@@ -63,87 +69,39 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let pages = Page::ALL.map(|page| self.render_page_row(page, cx));
-        let theme = cx.theme();
-        v_flex()
+        let pages = Page::ALL.map(|page| self.page_item(page, cx));
+        div()
+            .id("pages")
+            .role(Role::Navigation)
+            .aria_label("Pages")
             .flex_none()
-            .w(width(window))
             .h_full()
-            .justify_between()
-            .bg(theme.sidebar)
-            .text_color(theme.sidebar_foreground)
-            .border_r_1()
-            .border_color(theme.sidebar_border)
             .child(
-                v_flex()
-                    .id("pages")
-                    .role(Role::TabList)
-                    .aria_label("Pages")
-                    .py_2()
-                    .gap_px()
-                    .children(pages),
+                Sidebar::new("sidebar")
+                    .collapsible(SidebarCollapsible::None)
+                    .w(width(window))
+                    .child(SidebarMenu::new().gap_1().children(pages))
+                    .footer(self.render_network(cx)),
             )
-            .child(self.render_network(cx))
     }
 
-    fn render_page_row(&self, page: Page, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let is_selected = page == self.page();
-        let theme = cx.theme();
-        tab_stop(h_flex().id(page.label()).test_support(), cx)
-            .role(Role::Tab)
-            .aria_label(page.label())
-            .aria_selected(is_selected)
-            .h(px(32.))
-            .mx_2()
-            .px_2()
-            .gap_2()
-            .rounded(theme.radius)
+    fn page_item(&self, page: Page, cx: &mut Context<Self>) -> SidebarMenuItem {
+        let connection = self.connection.clone();
+        let devices = self.devices.clone();
+        SidebarMenuItem::new(page.label())
+            .id(page.label())
+            .icon(Icon::new(page.icon()).small())
+            .active(page == self.page())
             .text_size(BODY)
-            .cursor_default()
-            .when(is_selected, |this| {
-                this.bg(theme.sidebar_accent).font_medium()
+            .suffix(move |_, cx| {
+                match page {
+                    Page::Diagnosis => problem_mark(&connection, cx),
+                    Page::Devices => device_count(&devices, cx),
+                    Page::Wifi | Page::Interfaces => None,
+                }
+                .unwrap_or_else(div)
             })
-            .when(!is_selected, |this| {
-                this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
-            })
-            .child(Icon::new(page.icon()).small().text_color(if is_selected {
-                theme.primary
-            } else {
-                theme.muted_foreground
-            }))
-            .child(div().flex_1().child(page.label()))
-            .children(self.render_page_state(page, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
-    }
-
-    /// Shows what the user should notice before the page opens.
-    fn render_page_state(&self, page: Page, cx: &App) -> Option<impl IntoElement + use<>> {
-        let state = h_flex().flex_none().gap_1p5();
-        match page {
-            Page::Diagnosis => {
-                let diagnosis = self.connection.read(cx).diagnosis()?;
-                let health = diagnosis.stages.iter().map(|part| part.health).max()?;
-                let icon = match health {
-                    Health::Impaired => IconName::TriangleAlert,
-                    Health::Failed => IconName::CircleAlert,
-                    _ => return None,
-                };
-                Some(state.child(Icon::new(icon).small().text_color(health_color(health, cx))))
-            }
-            Page::Devices => {
-                let devices = self.devices.read(cx);
-                let count = devices.record()?.devices.len();
-                let new = devices.new_count();
-                Some(
-                    state
-                        .when(new > 0, |this| {
-                            this.child(badge(format!("{new} new"), Tag::primary()))
-                        })
-                        .child(caption(format::digits(count), cx).font_features(tabular())),
-                )
-            }
-            Page::Wifi | Page::Interfaces => None,
-        }
     }
 
     fn render_network(&self, cx: &App) -> impl IntoElement + use<> {
@@ -168,10 +126,11 @@ impl Shell {
             .id("network")
             .role(Role::Group)
             .aria_label("Current network")
+            .flex_1()
+            .min_w_0()
             .items_start()
             .gap_2()
-            .px_4()
-            .py_3()
+            .px_2()
             .child(quiet_icon(icon, cx).mt_0p5())
             .child(
                 v_flex()
@@ -180,11 +139,7 @@ impl Shell {
                     .gap_0p5()
                     .child(div().text_size(BODY).font_medium().truncate().child(name))
                     .children(address.map(|address| {
-                        div()
-                            .text_size(CAPTION)
-                            .text_color(cx.theme().muted_foreground)
-                            .font_features(tabular())
-                            .child(format!("This Mac: {address}"))
+                        caption(format!("This Mac: {address}"), cx).font_features(tabular())
                     }))
                     .children(vpn.map(|vpn| {
                         let text = if vpn.carries_all_traffic {
@@ -198,5 +153,106 @@ impl Shell {
                             .child(caption(text, cx))
                     })),
             )
+    }
+}
+
+/// Shows that the connection has a problem.
+fn problem_mark(connection: &Entity<Connection>, cx: &App) -> Option<Div> {
+    let diagnosis = connection.read(cx).diagnosis()?;
+    let health = diagnosis.stages.iter().map(|part| part.health).max()?;
+    let icon = match health {
+        Health::Impaired => IconName::TriangleAlert,
+        Health::Failed => IconName::CircleAlert,
+        _ => return None,
+    };
+    Some(div().child(Icon::new(icon).small().text_color(health_color(health, cx))))
+}
+
+/// Shows the number of the devices, and of the new devices.
+fn device_count(devices: &Entity<Devices>, cx: &App) -> Option<Div> {
+    let devices = devices.read(cx);
+    let count = devices.record()?.devices.len();
+    let new = devices.new_count();
+    Some(
+        h_flex()
+            .flex_none()
+            .gap_1p5()
+            .when(new > 0, |this| {
+                this.child(badge(format!("{new} new"), Tag::primary()))
+            })
+            .child(caption(format::digits(count), cx).font_features(tabular())),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{ElementId, TestAppContext, test::TestWindowExt as _};
+
+    use super::*;
+    use crate::{demo::DemoEngine, ui::testing::TestWindow};
+
+    /// The row of a page, inside the first menu of the sidebar.
+    fn row(page: Page) -> ElementId {
+        ElementId::NamedChild(ElementId::from(page.label()).into(), "0".into())
+    }
+
+    /// Returns the page of the window, and the selected row of the sidebar.
+    fn selection(test: &TestWindow, cx: &mut TestAppContext) -> (Page, Vec<Page>) {
+        let page = cx.update(|cx| test.shell.read(cx).page());
+        let rows = test.update(cx, |window, _| {
+            Page::ALL
+                .into_iter()
+                .filter(|page| {
+                    let item = window.within(row(*page)).find("sidebar-item");
+                    assert_eq!(item.label(), Some(page.label()));
+                    item.selected() == Some(true)
+                })
+                .collect()
+        });
+        (page, rows)
+    }
+
+    #[gpui_kit::test]
+    fn a_click_shows_a_page(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
+        test.update(cx, |window, cx| {
+            window.within(row(Page::Devices)).click("sidebar-item", cx);
+        });
+        assert_eq!(selection(&test, cx), (Page::Devices, vec![Page::Devices]));
+        // The keys reach the list of the page without another click.
+        test.update(cx, |window, cx| window.press("down", cx));
+        test.update(cx, |window, _| {
+            assert_eq!(window.find(("device", 0_usize)).selected(), Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_command_keys_show_the_pages(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        for (key, page) in ["cmd-1", "cmd-2", "cmd-3", "cmd-4"]
+            .into_iter()
+            .zip(Page::ALL)
+        {
+            test.update(cx, |window, cx| window.press(key, cx));
+            assert_eq!(selection(&test, cx), (page, vec![page]));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_arrow_keys_and_enter_show_a_page(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
+        // The menu is one stop of the Tab key.
+        for _ in 0..20 {
+            let is_focused = test.update(cx, |window, _| window.find(0_usize).focused());
+            if is_focused == Some(true) {
+                break;
+            }
+            test.update(cx, |window, cx| window.press("tab", cx));
+        }
+        test.update(cx, |window, cx| window.press("down", cx));
+        test.update(cx, |window, cx| window.press("down", cx));
+        assert_eq!(selection(&test, cx).0, Page::Diagnosis);
+        test.update(cx, |window, cx| window.press("enter", cx));
+        assert_eq!(selection(&test, cx), (Page::Wifi, vec![Page::Wifi]));
     }
 }
