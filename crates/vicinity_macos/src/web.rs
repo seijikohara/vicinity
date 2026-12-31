@@ -22,13 +22,41 @@ pub(crate) fn fetch(
     path: &str,
     timeout: Duration,
 ) -> io::Result<Response> {
+    exchange(server, &http::request(host, path), LARGEST_PAGE, timeout)
+}
+
+/// Sends `content` to a page of the device at `server`, and returns the answer.
+/// The function ends after `timeout` in any case, and reads about `largest`
+/// bytes.
+pub(crate) fn post(
+    server: SocketAddr,
+    path: &str,
+    content_type: &str,
+    content: &[u8],
+    largest: usize,
+    timeout: Duration,
+) -> io::Result<Response> {
+    // The number of the interface in a link-local address is not valid in a
+    // request.
+    let host = SocketAddr::new(server.ip(), server.port()).to_string();
+    let request = http::post_request(&host, path, content_type, content);
+    exchange(server, &request, largest, timeout)
+}
+
+/// Sends a request, and reads the answer until the server closes the connection.
+fn exchange(
+    server: SocketAddr,
+    request: &[u8],
+    largest: usize,
+    timeout: Duration,
+) -> io::Result<Response> {
     let deadline = Instant::now() + timeout;
     let mut stream = TcpStream::connect_timeout(&server, timeout)?;
     stream.set_write_timeout(Some(timeout))?;
-    stream.write_all(&http::request(host, path))?;
+    stream.write_all(request)?;
     let mut page = Vec::new();
     let mut buffer = [0; 8192];
-    while page.len() < LARGEST_PAGE {
+    while page.len() < largest {
         let rest = deadline.saturating_duration_since(Instant::now());
         if rest.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());

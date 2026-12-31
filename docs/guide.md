@@ -192,6 +192,7 @@ You can send the report to your provider or publish the report:
 - **IPv6:** A network has too many IPv6 addresses to ask each one. Vicinity therefore sends requests to all devices at once, and reads the address table of macOS.
 - **Device without an IPv4 address:** If the address table contains the device, Vicinity also sends a request to the device. The list shows the device with its IPv6 address.
 - **Several addresses:** Vicinity combines the IPv4 and IPv6 addresses with the same hardware address (MAC) to one device.
+- **Windows computers, printers, and scanners:** Vicinity asks for their types, names, manufacturers, and models with WS-Discovery. For a Windows computer, Vicinity uses only the type and the name.
 
 ### Read the list
 
@@ -255,6 +256,8 @@ Click a device to see its details:
 | **How Vicinity knows** | The methods that found the device, and the reasons for its kind |
 | **History** | The first and the last scan with the device, and the last 20 changes |
 
+- **Estimated kind:** The reasons include the types that a device announces with WS-Discovery: Windows computer, printer, or scanner. A scanner gets the kind **Printer**.
+- **File servers:** A file server can announce itself as a Windows computer. If the manufacturer is Synology or QNAP, the announcement counts for the kind **File server**.
 - **Open ports:** For some open ports, Vicinity shows a button: **Open in Browser**, **Connect with SSH**, **Show Files in Finder**, or **Share Screen**.
 - **After a restart:** Vicinity does not store the model and the services. To see both after a restart, scan the network again.
 
@@ -516,14 +519,18 @@ A scan contacts only the addresses of your own network:
 | --- | --- |
 | Each address in the range that the toolbar shows | An echo request, at most two times |
 | All devices on your network | Questions for services with Bonjour and UPnP |
+| All devices on your network | A question for their types with WS-Discovery to port 3702 of the address `239.255.255.250`, two times. If your Mac has an IPv6 address, also to `ff02::c`, two times. |
 | All devices on your network that use IPv6 | An echo request to the address `ff02::1`, two times |
 | Each device that answers over IPv6 | An echo request |
 | Each device without an IPv4 address in the address table of macOS | An echo request over IPv6, at most two times |
 | Each device in the range that Vicinity found | A question for its NetBIOS name |
 | Each device in the range that offers a UPnP description | A request for the description |
+| Each device in the range that answers with WS-Discovery | An unencrypted request (HTTP) for the name, the manufacturer, and the model. A device can receive up to 4 requests, because one device can announce several descriptions. |
+| Each device that answers with WS-Discovery over IPv6, but not from an IPv4 address in the range | The same request for the name, the manufacturer, and the model |
 | A name server inside your network | Questions for the host names of the devices |
 
-Vicinity does not send the addresses of your devices to a name server outside your network.
+- **Name servers:** Vicinity does not send the addresses of your devices to a name server outside your network.
+- **Descriptions:** Vicinity requests a description only from the address that answered. If the answer names another device, Vicinity does not contact the other device.
 
 ### Check ports and wake
 

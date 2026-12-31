@@ -165,7 +165,7 @@ Vicinity sends no measurements, no names, and no records to anyone. The app cont
 | The name servers of your Mac | Every 2 seconds | A question for the address of `apple.com` |
 | `captive.apple.com` | Every 30 seconds, or every 5 seconds without a connection | An unencrypted request for a web page, which finds sign-in pages |
 | Servers of Apple for speed tests | Only after you click **Measure the speed** | As much data as your connection permits for up to 30 seconds |
-| The devices on your network | Only during a scan | Short messages to at most 1,022 addresses and to all devices of your own network, also over IPv6 |
+| The devices on your network | Only during a scan | Short messages to at most 1,022 addresses and to all devices of your own network, also over IPv6. Requests for the descriptions of the devices |
 | One device that you select | Only after you click **Check ports** | An echo request, and connections without data to the ports that you select |
 | The open ports of the device | Only after you click **Identify services** | A request for a web page to each port whose service does not speak first, except for printing ports |
 | The device | Only after you click **Wake** | A wake message |
@@ -183,7 +183,7 @@ Vicinity sends no measurements, no names, and no records to anyone. The app cont
 - **Missing devices:** A scan can miss a device that sleeps or that ignores all requests.
 - **Devices without an IPv4 address:** Most of the devices appear only if they answer a request to all devices or are in the address table of macOS. The reason is that a network has too many IPv6 addresses to ask each one.
 - **Devices that left:** macOS keeps the address of a device for up to 20 minutes. Until then, the list shows the device with the state **No answer**, like a device that sleeps or ignores requests.
-- **Estimated values:** The kind of a device is an estimate from its model, names, services, and manufacturer.
+- **Estimated values:** The kind of a device is an estimate from its model, names, services, announced types, and manufacturer.
 - **Private addresses:** A private hardware address (MAC) does not reveal the manufacturer. A device can change the address and then appears as a new device.
 - **Ports of a device with a firewall:** A device can ignore connections. Vicinity shows only the ports that accept a connection, and does not check UDP ports.
 - **Company networks:** Some companies forbid scans. Ask the administrator before you scan the network of a company.

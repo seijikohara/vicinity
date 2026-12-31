@@ -82,10 +82,11 @@ flowchart TD
 | `crates/vicinity_core/src/ports.rs` | Lists the ports with their usual services, and reads the ports of the user |
 | `crates/vicinity_core/src/port_pace.rs` | Limits the number of connections of a port check |
 | `crates/vicinity_core/src/identification.rs` | Recognizes the product behind an open port |
-| `crates/vicinity_core/src/protocol` | Reads and writes DNS, HTTP, ICMP, mDNS, NetBIOS, SSDP, and wake messages |
+| `crates/vicinity_core/src/protocol` | Reads and writes DNS, HTTP, ICMP, mDNS, NetBIOS, SSDP, wake, and WS-Discovery messages |
 | `crates/vicinity_macos/src/monitor.rs` | Runs the measurements of the connection |
 | `crates/vicinity_macos/src/speed.rs` | Runs the speed test of macOS, and ends the test on demand |
 | `crates/vicinity_macos/src/scan.rs` | Runs a scan of the local network |
+| `crates/vicinity_macos/src/scan/ws_discovery.rs` | Finds Windows computers, printers, and scanners during a scan |
 | `crates/vicinity_macos/src/ports.rs` | Checks the ports of one device |
 | `crates/vicinity_macos/src/identify.rs` | Asks the open ports of one device for their services |
 | `crates/vicinity_macos/src/wifi.rs` | Reads the Wi-Fi connection and the networks nearby |
@@ -108,7 +109,7 @@ flowchart TD
 - **No network in the core:** `vicinity_core` receives measurements and bytes as values, so the tests of the crate need no network.
 - **No contact with other devices in a test:** The tests send messages only to the test Mac. Mark a test that needs a real network with `#[ignore]`.
 - **IPv4 addresses in a scan:** Never contact an IPv4 address outside the selected range.
-- **IPv6 addresses in a scan:** Contact only two groups: devices that answered the request to all devices, and devices without an IPv4 address in the address table of macOS.
+- **IPv6 addresses in a scan:** Contact only two groups: devices that answered a request to all devices, and devices without an IPv4 address in the address table of macOS.
 - **Number of messages in a scan:** Keep the limits for the number of messages.
 - **No data in a port check:** **Check ports** sends no data. Only **Identify services** sends requests, and only after a click.
 - **Harmless requests only:** Never send another request than `GET /`, a password, or a text to a printing port (9100 to 9107).

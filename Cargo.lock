@@ -7903,6 +7903,7 @@ dependencies = [
  "rustls",
  "socket2",
  "thiserror 2.0.27",
+ "uuid",
  "vicinity_core",
 ]
 

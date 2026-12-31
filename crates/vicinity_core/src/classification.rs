@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MacAddress, device::Device};
+use crate::{MacAddress, device::Device, protocol::ws_discovery::DeviceType};
 
 /// The kind of a device.
 #[derive(
@@ -223,6 +223,9 @@ const VENDORS: [(&str, DeviceKind); 28] = [
     ("raspberry pi", DeviceKind::Computer),
 ];
 
+/// The reason for a device that announces the type of a Windows computer.
+const WINDOWS_REASON: &str = "Announces itself as a Windows computer or a file server";
+
 /// Estimates the kind of a device.
 pub fn classify(device: &Device) -> Classification {
     let mut votes = Votes::default();
@@ -262,14 +265,22 @@ pub fn classify(device: &Device) -> Classification {
             votes.add(*kind, STRONG, format!("Has the {source} “{text}”"));
         }
     }
-    for vendor in [&device.vendor, &device.manufacturer].into_iter().flatten() {
-        let lowercase = vendor.to_lowercase();
-        for (_, kind) in VENDORS
-            .iter()
-            .filter(|(name, _)| lowercase.starts_with(name))
-        {
-            votes.add(*kind, LIKELY, format!("Made by {vendor}"));
-        }
+    for (vendor, kind) in vendor_kinds(device) {
+        votes.add(kind, LIKELY, format!("Made by {vendor}"));
+    }
+    for kind in &device.ws_discovery_types {
+        let (kind, weight, reason) = match kind {
+            // File servers imitate a Windows computer to appear in its list of
+            // computers. The maker tells the difference.
+            DeviceType::Computer if is_made_by_file_server_vendor(device) => {
+                (DeviceKind::Nas, LIKELY, WINDOWS_REASON)
+            }
+            DeviceType::Computer => (DeviceKind::Computer, LIKELY, WINDOWS_REASON),
+            DeviceType::Printer => (DeviceKind::Printer, STRONG, "Announces itself as a printer"),
+            // The app has no kind for scanners, so a scanner counts as a printer.
+            DeviceType::Scanner => (DeviceKind::Printer, LIKELY, "Announces itself as a scanner"),
+        };
+        votes.add(kind, weight, reason.into());
     }
     if device.has_netbios {
         let reason = "Answers as a Windows computer or a file server";
@@ -280,6 +291,22 @@ pub fn classify(device: &Device) -> Classification {
         votes.add(DeviceKind::Phone, 1, reason.into());
     }
     votes.result()
+}
+
+/// Returns the makers of the device with the kinds that they suggest.
+fn vendor_kinds(device: &Device) -> impl Iterator<Item = (&str, DeviceKind)> {
+    let vendors = [&device.vendor, &device.manufacturer].into_iter().flatten();
+    vendors.flat_map(|vendor| {
+        let lowercase = vendor.to_lowercase();
+        VENDORS
+            .iter()
+            .filter(move |(name, _)| lowercase.starts_with(name))
+            .map(|(_, kind)| (vendor.as_str(), *kind))
+    })
+}
+
+fn is_made_by_file_server_vendor(device: &Device) -> bool {
+    vendor_kinds(device).any(|(_, kind)| kind == DeviceKind::Nas)
 }
 
 /// Returns whether `text` contains `word` between characters that are not
@@ -333,7 +360,11 @@ mod tests {
     use super::*;
     use crate::{
         device::{DeviceCollector, Neighbor, Observation, Service},
-        protocol::{mdns::BonjourHost, ssdp::UpnpDescription},
+        protocol::{
+            mdns::BonjourHost,
+            ssdp::UpnpDescription,
+            ws_discovery::{DeviceDescription, DeviceType},
+        },
     };
 
     const ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 9));
@@ -435,6 +466,68 @@ mod tests {
         ]);
         assert_eq!(result.kind, DeviceKind::Router);
         assert_eq!(result.reasons.len(), 1);
+    }
+
+    fn ws_discovery(types: &[DeviceType]) -> Observation {
+        Observation::WsDiscovery {
+            address: ADDRESS,
+            description: DeviceDescription {
+                types: types.to_vec(),
+                ..DeviceDescription::default()
+            },
+        }
+    }
+
+    #[test]
+    fn recognizes_devices_by_their_types() {
+        for (types, kind, reason) in [
+            (
+                &[DeviceType::Computer][..],
+                DeviceKind::Computer,
+                "Announces itself as a Windows computer or a file server",
+            ),
+            (
+                &[DeviceType::Printer],
+                DeviceKind::Printer,
+                "Announces itself as a printer",
+            ),
+            (
+                &[DeviceType::Scanner],
+                DeviceKind::Printer,
+                "Announces itself as a scanner",
+            ),
+        ] {
+            let result = classify_all([ws_discovery(types)]);
+            assert_eq!(result.kind, kind);
+            assert_eq!(result.reasons, [reason]);
+        }
+        assert_eq!(classify_all([ws_discovery(&[])]), Classification::default());
+    }
+
+    #[test]
+    fn recognizes_a_computer_that_also_plays_media() {
+        let upnp = Observation::Upnp {
+            address: ADDRESS,
+            description: UpnpDescription {
+                kind: Some("MediaRenderer".into()),
+                ..UpnpDescription::default()
+            },
+        };
+        assert_eq!(classify_all([upnp.clone()]).kind, DeviceKind::Tv);
+        let result = classify_all([upnp, ws_discovery(&[DeviceType::Computer])]);
+        assert_eq!(result.kind, DeviceKind::Computer);
+    }
+
+    #[test]
+    fn recognizes_a_file_server_that_imitates_windows() {
+        // The IEEE assigned the prefix to Synology.
+        let result = classify_all([
+            mac([0x00, 0x11, 0x32, 0, 0, 1]),
+            host("storage", None, &["_smb._tcp"]),
+            ws_discovery(&[DeviceType::Computer]),
+        ]);
+        assert_eq!(result.kind, DeviceKind::Nas);
+        assert_eq!(result.reasons.len(), 2);
     }
 
     #[test]
