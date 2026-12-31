@@ -410,7 +410,11 @@ The page **Interfaces** shows each network interface of your Mac: Wi-Fi, cables,
 | Read the values immediately | Press <kbd>⌘R</kbd>. |
 
 > [!WARNING]
-> The text of **Copy details** contains your IP addresses and your hardware address (MAC). Remove the addresses before you publish the text.
+> The text of **Copy details** contains private values. Remove the private values before you publish the text:
+>
+> - Your IP addresses and your hardware address (MAC)
+> - The addresses of your router and name servers
+> - Your search domains, which can include the name of your company
 
 ### Read the state of an interface
 

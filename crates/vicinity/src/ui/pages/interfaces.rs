@@ -68,23 +68,35 @@ const fn kind_icon(kind: InterfaceKind) -> IconName {
 }
 
 /// Names the private content of the copied text.
-fn privacy_notice(details: &InterfaceDetails) -> Option<&'static str> {
+fn privacy_notice(details: &InterfaceDetails) -> Option<String> {
     let interface = &details.interface;
     let has_address = !interface.ipv4.is_empty() || !interface.ipv6.is_empty();
-    match (has_address, interface.mac.is_some()) {
-        (true, true) => Some(
-            "The text contains your IP addresses and your hardware address (MAC). Remove them \
-             before you publish the text.",
-        ),
-        (true, false) => {
-            Some("The text contains your IP addresses. Remove them before you publish the text.")
-        }
-        (false, true) => Some(
-            "The text contains your hardware address (MAC). Remove it before you publish the \
-             text.",
-        ),
+    let has_router = interface.router.is_some() || interface.ipv6_router.is_some();
+    let servers = match (has_router, !interface.dns_servers.is_empty()) {
+        (true, true) => Some("the addresses of your router and name servers"),
+        (true, false) => Some("the address of your router"),
+        (false, true) => Some("the addresses of your name servers"),
         (false, false) => None,
-    }
+    };
+    let content: Vec<_> = [
+        has_address.then_some("your IP addresses"),
+        interface.mac.map(|_| "your hardware address (MAC)"),
+        servers,
+        // A search domain often contains the name of a company.
+        (!details.search_domains.is_empty()).then_some("your search domains"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let content = match &content[..] {
+        [] => return None,
+        [only] => (*only).to_owned(),
+        [first, second] => format!("{first} and {second}"),
+        [others @ .., last] => format!("{}, and {last}", others.join(", ")),
+    };
+    Some(format!(
+        "The text contains {content}. Remove the private values before you publish the text."
+    ))
 }
 
 impl InterfacesPage {
@@ -641,8 +653,37 @@ mod tests {
             let details = interfaces.find(|details| details.interface.name == name);
             privacy_notice(details.unwrap()).unwrap_or_default()
         };
-        assert!(notice("en0").contains("IP addresses and your hardware address"));
-        assert!(notice("utun4").contains("your IP addresses."));
-        assert!(notice("en1").contains("your hardware address (MAC)."));
+        assert_eq!(
+            notice("en0"),
+            "The text contains your IP addresses, your hardware address (MAC), the addresses of \
+             your router and name servers, and your search domains. Remove the private values \
+             before you publish the text."
+        );
+        assert_eq!(
+            notice("en1"),
+            "The text contains your hardware address (MAC). Remove the private values before you \
+             publish the text."
+        );
+        assert!(notice("utun4").starts_with("The text contains your IP addresses. "));
+
+        let mut details = reading.interfaces[0].clone();
+        details.interface.router = None;
+        details.interface.ipv6_router = None;
+        details.search_domains.clear();
+        let text = privacy_notice(&details).unwrap();
+        assert!(
+            text.contains(" (MAC), and the addresses of your name servers."),
+            "{text}"
+        );
+        details.interface.mac = None;
+        let text = privacy_notice(&details).unwrap();
+        assert!(
+            text.contains(" your IP addresses and the addresses of your name servers."),
+            "{text}"
+        );
+        details.interface.ipv4.clear();
+        details.interface.ipv6.clear();
+        details.interface.dns_servers.clear();
+        assert_eq!(privacy_notice(&details), None);
     }
 }
