@@ -3,9 +3,11 @@
 mod list;
 mod spectrum;
 
+use std::rc::Rc;
+
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
@@ -17,11 +19,12 @@ use gpui_kit::{
         input::{InputEvent, InputState},
         scroll::Scrollbar,
         tab::{Tab, TabBar},
+        table::{TableEvent, TableState},
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    relative,
+    px, relative,
 };
 use vicinity_core::{
     channel::{Band, Channel},
@@ -33,12 +36,9 @@ use vicinity_macos::{
     wifi::WifiState,
 };
 
-use self::list::Order;
+use self::list::{Column, NetworkTable, is_same};
 use crate::{
-    actions::{
-        CopyRow, LIST_CONTEXT, Refresh, SelectFirst, SelectLast, SelectNext, SelectPrevious,
-        dispatch,
-    },
+    actions::{CopyRow, Refresh, dispatch},
     assets::IconName,
     format,
     model::Wifi,
@@ -46,12 +46,14 @@ use crate::{
     theme::{BODY, CAPTION, TITLE, tabular},
     ui::{
         elements::{banner, caption, copy, empty, notice, reading, section},
-        sidebar,
+        sidebar, table,
     },
 };
 
-/// The number of elements above the first row in the scrolling part.
-const ELEMENTS_ABOVE_ROWS: usize = 3;
+/// The space around the table.
+const MARGIN: Pixels = px(16.);
+/// The position of the table in the scrolling part.
+const TABLE_INDEX: usize = 2;
 
 /// The number of facts about the connection in a line. The longest fact fits into
 /// a column of the smallest window.
@@ -59,29 +61,23 @@ const FACT_COLUMNS: usize = 4;
 
 /// Shows the connection, the channels, and the networks nearby.
 pub struct WifiPage {
-    focus: FocusHandle,
     model: Entity<Wifi>,
     search: Entity<InputState>,
     /// The band that the user selected.
     band: Option<Band>,
-    order: Order,
     /// The visible rows.
-    rows: Vec<WifiNetwork>,
+    rows: Rc<[WifiNetwork]>,
+    table: Entity<TableState<NetworkTable>>,
     selected: Option<WifiNetwork>,
     is_chart_pointed_at: bool,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Focusable for WifiPage {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.table.focus_handle(cx)
     }
-}
-
-/// Returns whether both values describe the same network in different scans.
-fn is_same(first: &WifiNetwork, second: &WifiNetwork) -> bool {
-    first.bssid == second.bssid && first.ssid == second.ssid && first.channel == second.channel
 }
 
 /// Names one or several 20 MHz channels, such as "channels 36–48".
@@ -125,7 +121,16 @@ fn recommendation(analysis: &BandAnalysis) -> String {
 impl WifiPage {
     pub fn new(model: Entity<Wifi>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search networks"));
+        let table = NetworkTable::state(window, cx);
         let subscriptions = [
+            cx.subscribe(&table, |this, _, event, cx| match event {
+                TableEvent::SelectRow(index) => this.show_network(*index, cx),
+                TableEvent::ClearSelection => {
+                    this.selected = None;
+                    cx.notify();
+                }
+                _ => {}
+            }),
             cx.observe(&model, |this, _, cx| this.arrange(cx)),
             cx.subscribe(&search, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -134,12 +139,11 @@ impl WifiPage {
             }),
         ];
         Self {
-            focus: cx.focus_handle(),
             model,
             search,
             band: None,
-            order: Order::default(),
-            rows: Vec::new(),
+            rows: Rc::default(),
+            table,
             selected: None,
             is_chart_pointed_at: false,
             scroll: ScrollHandle::new(),
@@ -153,7 +157,9 @@ impl WifiPage {
 
     /// Computes the rows again.
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let networks = self.model.read(cx).networks();
+        let model = self.model.read(cx);
+        let (networks, access) = (model.networks(), model.access());
+        let had_selection = self.selected.is_some();
         // The signal of the selected network changes with every scan.
         self.selected = self
             .selected
@@ -161,8 +167,31 @@ impl WifiPage {
             .and_then(|selected| networks.iter().find(|other| is_same(&selected, other)))
             .cloned();
         let query = self.search.read(cx).value();
-        self.rows = list::arrange(networks, self.order, &query);
+        let order = self.table.read(cx).delegate().order;
+        self.rows = list::arrange(networks, order, &query).into();
+        let placeholder = if networks.is_empty() {
+            "No Wi-Fi network is nearby."
+        } else {
+            "No network matches the text in the search field."
+        };
+        let rows = self.rows.clone();
+        table::update(&self.table, cx, |table| {
+            table.rows = rows;
+            table.access = access;
+            table.placeholder = placeholder;
+        });
+        if had_selection && self.selected.is_none() {
+            self.table.update(cx, TableState::clear_selection);
+        }
         cx.notify();
+    }
+
+    /// Uses another column for the order, or reverses the order.
+    fn sort(&mut self, column: Column, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, _| {
+            table.delegate_mut().order.select(column);
+        });
+        self.arrange(cx);
     }
 
     /// Returns the band of the chart. The band of the connection comes first.
@@ -173,39 +202,43 @@ impl WifiPage {
             .unwrap_or(Band::Ghz5)
     }
 
-    /// Selects a network, and shows its band.
-    fn select_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the band of the network in a selected row, and scrolls to the row.
+    fn show_network(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(network) = self.rows.get(index) else {
             return;
         };
         self.band = Some(network.channel.band);
         self.selected = Some(network.clone());
-        self.focus.focus(window, cx);
+        self.reveal(index, cx);
         cx.notify();
     }
 
-    fn step(&mut self, distance: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.rows.len().saturating_sub(1);
-        let current = self
-            .rows
-            .iter()
-            .position(|network| Some(network) == self.selected.as_ref());
-        let index = match current {
-            Some(index) => index.saturating_add_signed(distance).min(last),
-            None if distance < 0 => last,
-            None => 0,
+    /// Scrolls the page until the row is visible. The table only scrolls its own
+    /// rows, and a part of the table can be below the window.
+    fn reveal(&self, index: usize, cx: &App) {
+        let Some(table) = self.scroll.bounds_for_item(TABLE_INDEX) else {
+            return;
         };
-        self.reveal(index, window, cx);
-    }
-
-    /// Selects a row, and scrolls to it.
-    fn reveal(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.scroll.scroll_to_item(ELEMENTS_ABOVE_ROWS + index);
-        self.select_row(index, window, cx);
+        let rows = self.table.read(cx).vertical_scroll_handle.0.borrow();
+        let rows = &rows.base_handle;
+        let row_height = list::ROW_HEIGHT;
+        // The table shows the row at its edge if the row was not visible before.
+        let top = row_height * index as f32;
+        let bottom = top + row_height - rows.bounds().size.height;
+        let top = top - (-rows.offset().y).clamp(bottom.min(top), top);
+        let top = table.top() + list::BORDER + table::HEADER_HEIGHT + top;
+        let page = self.scroll.bounds();
+        let mut offset = self.scroll.offset();
+        let last = page.bottom() - top - row_height;
+        let first = page.top() - top;
+        offset.y = offset.y.min(last).max(first);
+        self.scroll.set_offset(offset);
     }
 
     fn copy_address(&mut self, _: &CopyRow, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(bssid) = self.selected.as_ref().and_then(|network| network.bssid) {
+        let row = self.table.read(cx).selected_row();
+        let network = row.and_then(|row| self.rows.get(row));
+        if let Some(bssid) = network.and_then(|network| network.bssid) {
             copy(bssid.to_string(), "Copied the BSSID", "", window, cx);
         }
     }
@@ -398,26 +431,6 @@ impl WifiPage {
                 ))
             })
     }
-
-    fn render_networks(&self, width: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let count = self.rows.len();
-        if count == 0 {
-            let text = if self.model.read(cx).networks().is_empty() {
-                "No Wi-Fi network is nearby."
-            } else {
-                "No network matches the text in the search field."
-            };
-            return vec![caption(text, cx).p_4().into_any_element()];
-        }
-        let access = self.model.read(cx).access();
-        let rows = self.rows.iter().enumerate();
-        rows.map(|(index, network)| {
-            let is_selected = self.selected.as_ref() == Some(network);
-            list::render_row(network, (index, count), is_selected, access, width, cx)
-                .into_any_element()
-        })
-        .collect()
-    }
 }
 
 /// Returns the names and the values that describe the connection.
@@ -500,47 +513,45 @@ impl Render for WifiPage {
                 div()
                     .id("wifi")
                     .size_full()
-                    .track_focus(&self.focus)
+                    .track_focus(&self.focus_handle(cx))
                     .child(placeholder),
             );
         }
         let sidebar = if Settings::get(cx).hides_sidebar {
-            0.
+            Pixels::ZERO
         } else {
-            f32::from(sidebar::width(window))
+            sidebar::width(window)
         };
-        let width = f32::from(window.viewport_size().width) - sidebar;
+        let width = window.viewport_size().width - sidebar;
         let title = h_flex()
             .flex_none()
             .gap_2()
             .px_4()
             .pt_4()
-            .pb_1()
+            .pb_2()
             .child(section("Networks nearby"))
             .child(caption(format::count(self.rows.len(), "network"), cx));
-        // The children of the scrolling part must match `ELEMENTS_ABOVE_ROWS`.
+        // The page scrolls to the table with few rows. A table with more rows
+        // scrolls on its own, because drawing all rows takes too long.
+        let table = div()
+            .flex_none()
+            .h(NetworkTable::height(self.rows.len()) + MARGIN)
+            .max_h_full()
+            .px(MARGIN)
+            .pb(MARGIN)
+            .text_size(BODY)
+            .font_features(tabular())
+            .on_action(cx.listener(Self::copy_address))
+            .child(NetworkTable::render(&self.table, width - MARGIN * 2., cx));
+        // `TABLE_INDEX` is the position of the table.
         let content = v_flex()
             .id("wifi")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .key_context(LIST_CONTEXT)
-            .track_focus(&self.focus)
-            .role(Role::List)
-            .aria_label("Networks nearby")
-            .on_action(cx.listener(|this, _: &SelectNext, window, cx| this.step(1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &SelectPrevious, window, cx| this.step(-1, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &SelectFirst, window, cx| this.reveal(0, window, cx)))
-            .on_action(cx.listener(|this, _: &SelectLast, window, cx| {
-                this.reveal(this.rows.len().saturating_sub(1), window, cx);
-            }))
-            .on_action(cx.listener(Self::copy_address))
             .child(self.render_channels(cx))
             .child(title)
-            .child(list::render_header(self.order, width, cx))
-            .children(self.render_networks(width, cx));
+            .child(table);
         page.children(self.render_banners(cx))
             .child(self.render_connection(cx))
             .child(
@@ -558,7 +569,7 @@ impl Render for WifiPage {
 mod tests {
     use std::time::Duration;
 
-    use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+    use gpui_kit::{Role, ScrollDelta, TestAppContext, point, size, test::TestWindowExt as _};
     use vicinity_core::{
         channel::{ChannelWidth, Regulation},
         channel_analysis::analyze,
@@ -567,7 +578,10 @@ mod tests {
     use super::*;
     use crate::{
         demo::{self, DemoEngine},
-        ui::{Page, testing::TestWindow},
+        ui::{
+            Page,
+            testing::{TestWindow, drag_column_edge},
+        },
     };
 
     fn page<R>(
@@ -646,6 +660,121 @@ mod tests {
         test.update(cx, |window, _| {
             assert_eq!(window.find(("network", 1_usize)).selected(), Some(true));
         });
+    }
+
+    /// Returns the selected row, the position of the rows, and the widths of the
+    /// columns.
+    fn view(test: &TestWindow, cx: &mut TestAppContext) -> (usize, Pixels, Vec<Pixels>) {
+        test.update(cx, |_, _| ());
+        page(test, cx, |page, cx| {
+            let table = page.table.read(cx);
+            let offset = table.vertical_scroll_handle.0.borrow().base_handle.offset();
+            let widths = (0..).map_while(|column| table.col_width(column));
+            (table.selected_row().unwrap(), offset.y, widths.collect())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_keeps_the_view_of_the_list(cx: &mut TestAppContext) {
+        let engine = DemoEngine {
+            neighbors: demo::crowd_of_networks(200),
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Wifi, engine);
+        test.update(cx, |window, cx| window.click("Name", cx));
+        test.update(cx, |window, cx| window.click(("network", 3_usize), cx));
+        test.update(cx, |window, cx| {
+            drag_column_edge(window, 2, px(30.), cx);
+        });
+        test.update(cx, |window, cx| {
+            let delta = ScrollDelta::Pixels(point(px(0.), px(-640.)));
+            window.scroll("table-inner", delta, cx);
+        });
+        let before = view(&test, cx);
+        assert_eq!((before.0, before.1, before.2[2]), (3, px(-640.), px(106.)));
+        let first = page(&test, cx, |page, _| page.rows[0].ssid.clone());
+        test.update(cx, |window, cx| window.press("cmd-r", cx));
+        assert_eq!(scans(&test), 2);
+        assert_eq!(view(&test, cx), before);
+        assert_eq!(page(&test, cx, |page, _| page.rows[0].ssid.clone()), first);
+
+        // Another order moves the selected network, but not the columns.
+        let selected = page(&test, cx, |page, _| page.selected.clone().unwrap());
+        test.update(cx, |window, cx| window.click("Name", cx));
+        let after = view(&test, cx);
+        assert_eq!((after.1, &after.2), (before.1, &before.2));
+        page(&test, cx, |page, _| {
+            assert_eq!(page.rows[after.0], selected)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_keyboard_changes_the_order(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        test.update(cx, |window, cx| {
+            let header = window.find("Signal");
+            assert_eq!(header.label(), Some("Sort by Signal, now descending"));
+            assert_eq!(header.role(), Some(Role::Button));
+            // The first column follows the table.
+            window.press("tab", cx);
+            assert_eq!(window.find("Name").focused(), Some(true));
+            window.press("enter", cx);
+        });
+        test.update(cx, |window, cx| {
+            let label = |window: &Window| window.find("Name").label().map(str::to_owned);
+            assert_eq!(
+                label(window).as_deref(),
+                Some("Sort by Name, now ascending")
+            );
+            window.press("space", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                label(window).as_deref(),
+                Some("Sort by Name, now descending")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_escape_key_removes_the_selection(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        for (key, row) in [("j", 0), ("j", 1), ("k", 0), ("cmd-down", 14), ("home", 0)] {
+            test.update(cx, |window, cx| window.press(key, cx));
+            assert_eq!(view(&test, cx).0, row, "{key}");
+        }
+        test.update(cx, |window, cx| window.press("escape", cx));
+        assert_eq!(page(&test, cx, |page, _| page.selected.clone()), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_selected_row_is_visible_in_a_small_window(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        cx.simulate_window_resize(test.window, size(px(960.), px(600.)));
+        for (key, row) in [("end", 14_usize), ("home", 0)] {
+            test.update(cx, |window, cx| window.press(key, cx));
+            test.update(cx, |window, _| {
+                let row = window.find(("network", row)).bounds();
+                assert!(row.top() >= px(0.) && row.bottom() <= px(600.), "{row:?}");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_of_a_row_copies_the_bssid(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        test.update(cx, |window, cx| {
+            let row = window.find(("network", 1_usize));
+            assert_eq!(row.role(), Some(Role::Row));
+            let label = row.label().unwrap();
+            assert!(label.contains(" dBm, ") && label.contains("security: "));
+            window.right_click(("network", 1_usize), cx);
+        });
+        test.update(cx, |window, cx| {
+            window.press("down", cx);
+            window.press("enter", cx);
+        });
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some("24:5a:4c:10:20:31"));
     }
 
     #[gpui_kit::test]

@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, TestAppContext, Window, WindowAppearance,
-    base::Root, px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, Pixels, TestAppContext, Window,
+    WindowAppearance, base::Root, point, px, size, test::TestWindowExt as _,
 };
 
 use super::{Page, Shell};
@@ -18,6 +18,16 @@ use crate::{
 
 /// The header of a disclosure, inside the scope of its name.
 pub const DISCLOSURE: (&str, usize) = ("trigger", 0);
+
+/// Moves the right edge of a column of a table, as the user does.
+pub fn drag_column_edge(window: &mut Window, column: usize, distance: Pixels, cx: &mut App) {
+    /// The part of the column that the user can grab.
+    const HANDLE: Pixels = px(2.);
+    window.render_frame(cx);
+    let header = window.find(("col-header", column)).bounds();
+    let start = point(header.right() - HANDLE, header.center().y);
+    window.drag(start, start + point(distance, px(0.)), cx);
+}
 
 /// An open window whose content the test can change.
 pub struct TestWindow {

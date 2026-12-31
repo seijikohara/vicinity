@@ -1,50 +1,81 @@
 //! The rows of the devices, their order, and the filters.
 
-use std::{cmp::Ordering, net::IpAddr};
+use std::{cmp::Ordering, net::IpAddr, rc::Rc};
 
 use gpui_kit::{
-    App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tag::Tag},
+    App, AppContext as _, Context, Div, Edges, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, Stateful, Styled as _, Window,
+    base::SelectionKey,
+    component::{
+        ActiveTheme as _, h_flex,
+        menu::PopupMenu,
+        table::{DataTable, TableDelegate, TableState},
+        tag::Tag,
+    },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px,
 };
 use jiff::Timestamp;
 use vicinity_core::{classification::DeviceKind, device::DeviceKey};
 
-use super::DevicesPage;
 use crate::{
     assets::IconName,
     format,
     model::{DeviceEntry, Presence},
-    theme::{BODY, CAPTION, tabular},
-    ui::elements::{badge, quiet_icon},
+    theme::tabular,
+    ui::{
+        elements::{badge, quiet_icon},
+        table::{self, Columns, Widths},
+    },
 };
 
-pub(super) const ROW_HEIGHT: f32 = 36.;
-/// The share of the list for the manufacturer.
-const VENDOR_SHARE: f32 = 0.22;
-const ADDRESS_WIDTH: f32 = 112.;
-const STATE_WIDTH: f32 = 132.;
+const ROW_HEIGHT: Pixels = px(36.);
+const NAME_MIN_WIDTH: f32 = 140.;
+const MIN_WIDTH: f32 = 72.;
+/// The space at the edge of the page, which the table covers.
+const EDGE: Pixels = px(16.);
 const DOT: f32 = 7.;
 
-/// The columns that fit into the list.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Columns {
-    has_vendor: bool,
-    has_address: bool,
+/// A column of the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Column {
+    Name,
+    Vendor,
+    Address,
+    State,
 }
 
-impl Columns {
-    /// Selects the columns for the width of the list. The details repeat the
-    /// address, so a narrow list keeps the space for the name.
-    pub fn for_width(width: f32) -> Self {
+impl Column {
+    /// Selects the columns for the width of the table. The details repeat the
+    /// address, so a narrow table keeps the space for the name.
+    fn for_width(width: f32) -> &'static [Self] {
         const VENDOR_FROM: f32 = 640.;
         const ADDRESS_FROM: f32 = 480.;
-        Self {
-            has_vendor: width >= VENDOR_FROM,
-            has_address: width >= ADDRESS_FROM,
+        if width >= VENDOR_FROM {
+            &[Self::Name, Self::Vendor, Self::Address, Self::State]
+        } else if width >= ADDRESS_FROM {
+            &[Self::Name, Self::Address, Self::State]
+        } else {
+            &[Self::Name, Self::State]
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Vendor => "Manufacturer",
+            Self::Address => "Address",
+            Self::State => "State",
+        }
+    }
+
+    const fn width(self) -> f32 {
+        match self {
+            Self::Name => NAME_MIN_WIDTH,
+            Self::Vendor => 180.,
+            Self::Address => 128.,
+            Self::State => 148.,
         }
     }
 }
@@ -198,119 +229,154 @@ fn address_text(address: Option<IpAddr>) -> SharedString {
     address.map_or("–".into(), |address| address.to_string().into())
 }
 
-/// Shows a device.
-pub(super) fn render_row(
-    entry: &DeviceEntry,
-    position: (usize, usize),
-    is_selected: bool,
-    columns: Columns,
-    now: Timestamp,
-    cx: &mut Context<DevicesPage>,
-) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let is_here = entry.presence == Presence::Here;
-    let state = state(entry, now);
-    let label = format!("{}, {}, {state}", entry.name, entry.kind.name());
-    let key = entry.key;
-    let (index, count) = position;
-    h_flex()
-        .id(("device", index))
-        .test_support()
-        .role(Role::ListItem)
-        .aria_label(label)
-        .aria_selected(is_selected)
-        .aria_position_in_set(index + 1)
-        .aria_size_of_set(count)
-        .w_full()
-        .h(px(ROW_HEIGHT))
-        .px_4()
-        .gap_3()
-        .text_size(BODY)
-        .cursor_default()
-        .when(is_selected, |this| this.bg(theme.list_active))
-        .when(!is_selected, |this| {
-            this.hover(|this| this.bg(theme.list_hover))
-        })
-        .child(quiet_icon(kind_icon(entry.kind), cx).flex_none())
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_2()
-                .child(div().min_w_0().truncate().child(entry.name.clone()))
-                .when(entry.is_new, |this| {
-                    this.child(badge("New", Tag::primary()))
-                })
-                .when(entry.has_conflict, |this| {
-                    this.child(badge("Shared address", Tag::warning()))
-                }),
-        )
-        .when(columns.has_vendor, |this| {
-            this.child(
-                div()
-                    .w(relative(VENDOR_SHARE))
-                    .flex_none()
-                    .truncate()
-                    .text_color(theme.muted_foreground)
-                    .children(entry.vendor.clone()),
-            )
-        })
-        .when(columns.has_address, |this| {
-            this.child(
-                div()
-                    .flex_none()
-                    .w(px(ADDRESS_WIDTH))
-                    .truncate()
-                    .font_features(tabular())
-                    .child(address_text(entry.address)),
-            )
-        })
-        .child(
-            h_flex()
-                .flex_none()
-                .w(px(STATE_WIDTH))
-                .gap_2()
-                .when(!is_here, |this| this.text_color(theme.muted_foreground))
-                .child(dot(
-                    entry.presence,
-                    if is_here {
-                        theme.green
-                    } else {
-                        theme.muted_foreground
-                    },
-                ))
-                .child(div().min_w_0().truncate().child(state)),
-        )
-        .on_click(cx.listener(move |this, _, window, cx| this.select(Some(key), window, cx)))
+/// The content of the table.
+pub(super) struct DeviceTable {
+    pub rows: Rc<[DeviceEntry]>,
+    columns: &'static [Column],
+    widths: Widths<Column>,
+    /// The time that the texts such as "Seen 5 min ago" use.
+    pub now: Timestamp,
 }
 
-/// Shows the names of the columns.
-pub(super) fn render_header(columns: Columns, cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    h_flex()
-        .flex_none()
-        .h(px(28.))
-        .px_4()
-        .gap_3()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_size(CAPTION)
-        .text_color(theme.muted_foreground)
-        // The icons have no name.
-        .child(Icon::empty().small().flex_none())
-        .child(div().flex_1().min_w_0().child("Name"))
-        .when(columns.has_vendor, |this| {
-            this.child(
-                div()
-                    .w(relative(VENDOR_SHARE))
-                    .flex_none()
-                    .child("Manufacturer"),
-            )
-        })
-        .when(columns.has_address, |this| {
-            this.child(div().flex_none().w(px(ADDRESS_WIDTH)).child("Address"))
-        })
-        .child(div().flex_none().w(px(STATE_WIDTH)).child("State"))
+impl Columns for DeviceTable {
+    type Key = Column;
+
+    fn keys(&self) -> &[Column] {
+        self.columns
+    }
+
+    fn widths(&mut self) -> &mut Widths<Column> {
+        &mut self.widths
+    }
+}
+
+impl DeviceTable {
+    pub fn state(window: &mut Window, cx: &mut App) -> Entity<TableState<Self>> {
+        let table = Self {
+            rows: Rc::default(),
+            columns: Column::for_width(f32::MAX),
+            widths: Widths::default(),
+            now: Timestamp::now(),
+        };
+        cx.new(|cx| table::state(TableState::new(table, window, cx)))
+    }
+
+    /// Shows the table with the columns that fit into a width.
+    pub fn render(state: &Entity<TableState<Self>>, width: f32, cx: &mut App) -> DataTable<Self> {
+        let columns = Column::for_width(width);
+        if state.read(cx).delegate().columns != columns {
+            table::update(state, cx, |table| table.columns = columns);
+        }
+        table::table(state, "Devices", ROW_HEIGHT).bordered(false)
+    }
+
+    fn render_name(entry: &DeviceEntry, cx: &App) -> Div {
+        h_flex()
+            .size_full()
+            .gap_3()
+            .child(quiet_icon(kind_icon(entry.kind), cx).flex_none())
+            .child(div().min_w_0().truncate().child(entry.name.clone()))
+            .when(entry.is_new, |this| {
+                this.child(badge("New", Tag::primary()))
+            })
+            .when(entry.has_conflict, |this| {
+                this.child(badge("Shared address", Tag::warning()))
+            })
+    }
+
+    fn render_state(&self, entry: &DeviceEntry, cx: &App) -> Div {
+        let theme = cx.theme();
+        let is_here = entry.presence == Presence::Here;
+        let color = if is_here {
+            theme.green
+        } else {
+            theme.muted_foreground
+        };
+        h_flex()
+            .size_full()
+            .gap_2()
+            .when(!is_here, |this| this.text_color(color))
+            .child(dot(entry.presence, color))
+            .child(div().min_w_0().truncate().child(state(entry, self.now)))
+    }
+}
+
+impl TableDelegate for DeviceTable {
+    fn columns_count(&self, _: &App) -> usize {
+        self.columns.len()
+    }
+
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows.len()
+    }
+
+    fn column(&self, index: usize, _: &App) -> table::Column {
+        let column = self.columns[index];
+        let width = self.widths.get(&column, column.width());
+        if column == Column::Name {
+            // The name uses the width that the other columns leave.
+            let mut column = table::column(column.label(), width, NAME_MIN_WIDTH).resizable(false);
+            column.paddings = column.paddings.map(|paddings| Edges {
+                left: EDGE,
+                ..paddings
+            });
+            return column;
+        }
+        table::column(column.label(), width, MIN_WIDTH)
+    }
+
+    fn fill_column(&self, index: usize, _: &App) -> bool {
+        self.columns[index] == Column::Name
+    }
+
+    fn row_key(&self, index: usize, _: &App) -> Option<SelectionKey> {
+        let key = SharedString::from(format!("{:?}", self.rows.get(index)?.key));
+        Some(key.into())
+    }
+
+    fn row_label(&self, index: usize, _: &App) -> Option<SharedString> {
+        let entry = self.rows.get(index)?;
+        let state = state(entry, self.now);
+        Some(format!("{}, {}, {state}", entry.name, entry.kind.name()).into())
+    }
+
+    fn render_tr(
+        &mut self,
+        index: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        div().id(("device", index)).cursor_default()
+    }
+
+    fn render_td(
+        &mut self,
+        row: usize,
+        column: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let entry = &self.rows[row];
+        match self.columns[column] {
+            Column::Name => Self::render_name(entry, cx),
+            Column::Vendor => table::text(entry.vendor.clone().unwrap_or_default())
+                .text_color(cx.theme().muted_foreground),
+            Column::Address => table::text(address_text(entry.address)).font_features(tabular()),
+            Column::State => self.render_state(entry, cx),
+        }
+    }
+
+    fn context_menu(
+        &mut self,
+        index: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let address = self.rows.get(index).and_then(|entry| entry.address);
+        let address = address.map(|address| address.to_string());
+        table::copy_item(menu, "Copy the address", "Copied the address", address)
+    }
 }
 
 #[cfg(test)]

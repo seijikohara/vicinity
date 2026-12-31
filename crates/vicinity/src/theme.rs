@@ -141,6 +141,9 @@ mod tests {
                     theme.sidebar,
                     theme.list_hover,
                     composite(theme.list_active, theme.background),
+                    theme.table_head,
+                    theme.table_hover,
+                    composite(theme.table_active, theme.background),
                 ];
                 let texts = [
                     theme.foreground,

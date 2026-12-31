@@ -30,7 +30,7 @@ use crate::{
 
 /// The size that shows a page of the settings without a scroll bar.
 const WIDTH: f32 = 760.;
-const HEIGHT: f32 = 540.;
+const HEIGHT: f32 = 560.;
 /// The rest of the width is sufficient for a control next to its explanation.
 const PAGES_WIDTH: f32 = 200.;
 /// The space around the dialog, and around its content, in a small window.

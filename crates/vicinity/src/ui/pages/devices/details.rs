@@ -149,7 +149,7 @@ impl DevicesPage {
             .icon(IconName::X)
             .accessibility_label("Close the details")
             .tooltip("Close the details")
-            .on_click(cx.listener(|this, _, window, cx| this.select(None, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.close_details(window, cx)));
         let header = h_flex()
             .gap_2()
             .child(

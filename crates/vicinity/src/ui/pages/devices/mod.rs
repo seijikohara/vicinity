@@ -3,13 +3,12 @@
 mod details;
 mod list;
 
-use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    UniformListScrollHandle, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Task, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         alert::Alert,
@@ -19,31 +18,31 @@ use gpui_kit::{
         input::{InputEvent, InputState, TextareaState},
         menu::{DropdownMenu as _, PopupMenuItem},
         progress::Progress,
-        scroll::Scrollbar,
         tab::{Tab, TabBar},
+        table::{TableEvent, TableState},
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px, uniform_list,
+    px,
 };
 use jiff::Timestamp;
 use vicinity_core::{conflict::AddressConflict, device::DeviceKey, ports::parse_ports};
 use vicinity_macos::{Error, local_network};
 
-use self::list::{Columns, Filter, Order};
+use self::list::{DeviceTable, Filter, Order};
 use crate::{
     actions::{
-        CopyRow, ExportDevices, LIST_CONTEXT, MarkAllKnown, Refresh, SelectFirst, SelectLast,
-        SelectNext, SelectPrevious, SelectRange, WINDOW_CONTEXT, dispatch,
+        CopyRow, ExportDevices, MarkAllKnown, Refresh, SelectRange, WINDOW_CONTEXT, dispatch,
     },
     assets::IconName,
     format,
     model::{DeviceEntry, Devices},
     settings::Settings,
+    theme::BODY,
     ui::{
         elements::{banner, caption, copy, empty, notice},
-        sidebar,
+        sidebar, table,
     },
 };
 
@@ -54,13 +53,13 @@ const CLOCK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Shows the devices, and the details of the selected one.
 pub struct DevicesPage {
-    focus: FocusHandle,
     model: Entity<Devices>,
     search: Entity<InputState>,
     filter: Filter,
     order: Order,
     /// The visible rows.
-    rows: Vec<DeviceEntry>,
+    rows: Rc<[DeviceEntry]>,
+    table: Entity<TableState<DeviceTable>>,
     selected: Option<DeviceKey>,
     /// The name and the notes of the selected device.
     name: Entity<InputState>,
@@ -69,16 +68,15 @@ pub struct DevicesPage {
     own_ports: Entity<InputState>,
     /// Why the text with the ports is not valid.
     ports_problem: Option<String>,
-    scroll: UniformListScrollHandle,
     /// The width of the page in the latest drawing.
     width: f32,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
     _clock: Task<()>,
 }
 
 impl Focusable for DevicesPage {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.table.focus_handle(cx)
     }
 }
 
@@ -97,7 +95,16 @@ impl DevicesPage {
                 .placeholder("22, 80, 8000-8100")
                 .default_value(text)
         });
+        let table = DeviceTable::state(window, cx);
         let subscriptions = [
+            cx.subscribe_in(&table, window, |this, _, event, window, cx| match event {
+                TableEvent::SelectRow(index) => {
+                    let key = this.rows.get(*index).map(|entry| entry.key);
+                    this.show_details(key, window, cx);
+                }
+                TableEvent::ClearSelection => this.show_details(None, window, cx),
+                _ => {}
+            }),
             cx.observe(&model, |this, _, cx| this.arrange(cx)),
             cx.subscribe(&search, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -144,18 +151,17 @@ impl DevicesPage {
             }
         });
         let mut page = Self {
-            focus: cx.focus_handle(),
             model,
             search,
             filter: Filter::default(),
             order: Order::default(),
-            rows: Vec::new(),
+            rows: Rc::default(),
+            table,
             selected: None,
             name,
             notes,
             own_ports,
             ports_problem: None,
-            scroll: UniformListScrollHandle::new(),
             width: 0.,
             _subscriptions: subscriptions,
             _clock: clock,
@@ -170,20 +176,56 @@ impl DevicesPage {
 
     /// Computes the rows again.
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let entries = self.model.read(cx).entries(Timestamp::now(), cx);
+        let now = Timestamp::now();
+        let entries = self.model.read(cx).entries(now, cx);
         let is_gone = self
             .selected
             .is_some_and(|key| !entries.iter().any(|entry| entry.key == key));
+        let query = self.search.read(cx).value();
+        self.rows = list::arrange(entries, self.filter, self.order, &query).into();
+        let rows = self.rows.clone();
+        table::update(&self.table, cx, |table| {
+            table.rows = rows;
+            table.now = now;
+        });
         if is_gone {
             self.selected = None;
+            self.table.update(cx, TableState::clear_selection);
         }
-        let query = self.search.read(cx).value();
-        self.rows = list::arrange(entries, self.filter, self.order, &query);
         cx.notify();
     }
 
+    /// Selects a device, and shows its row and its details. The filter and the
+    /// search can hide the row, so the list shows all devices.
+    fn reveal(&mut self, key: DeviceKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter = Filter::All;
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.arrange(cx);
+        self.show_details(Some(key), window, cx);
+        let index = self.rows.iter().position(|entry| entry.key == key);
+        self.table.update(cx, |table, cx| {
+            if let Some(index) = index {
+                table.set_selected_row(index, cx);
+                table.scroll_to_row(index, cx);
+            }
+        });
+        self.focus_handle(cx).focus(window, cx);
+    }
+
+    /// Closes the details.
+    fn close_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.table.update(cx, TableState::clear_selection);
+        self.focus_handle(cx).focus(window, cx);
+    }
+
     /// Shows the details of a device, or closes them.
-    fn select(&mut self, key: Option<DeviceKey>, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_details(
+        &mut self,
+        key: Option<DeviceKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.selected = key;
         let record = key.and_then(|key| self.model.read(cx).device(&key));
         let (name, notes) = record.map_or_else(Default::default, |record| {
@@ -194,37 +236,12 @@ impl DevicesPage {
             .update(cx, |input, cx| input.set_value(name, window, cx));
         self.notes
             .update(cx, |input, cx| input.set_value(notes, window, cx));
-        self.focus.focus(window, cx);
         cx.notify();
     }
 
-    fn select_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(entry) = self.rows.get(index) {
-            let key = entry.key;
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-            self.select(Some(key), window, cx);
-        }
-    }
-
-    fn step(&mut self, distance: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.rows.len().saturating_sub(1);
-        let current = self
-            .rows
-            .iter()
-            .position(|entry| Some(entry.key) == self.selected);
-        let index = match current {
-            Some(index) => index.saturating_add_signed(distance).min(last),
-            None if distance < 0 => last,
-            None => 0,
-        };
-        self.select_row(index, window, cx);
-    }
-
     fn copy_address(&mut self, _: &CopyRow, window: &mut Window, cx: &mut Context<Self>) {
-        let entry = self
-            .rows
-            .iter()
-            .find(|entry| Some(entry.key) == self.selected);
+        let row = self.table.read(cx).selected_row();
+        let entry = row.and_then(|row| self.rows.get(row));
         if let Some(address) = entry.and_then(|entry| entry.address) {
             copy(address.to_string(), "Copied the address", "", window, cx);
         }
@@ -461,11 +478,7 @@ impl DevicesPage {
                 .small()
                 .label(name)
                 .disabled(record.is_none())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.filter = Filter::All;
-                    this.select(Some(key), window, cx);
-                    this.arrange(cx);
-                }))
+                .on_click(cx.listener(move |this, _, window, cx| this.reveal(key, window, cx)))
         });
         let content = h_flex()
             .flex_1()
@@ -533,63 +546,13 @@ impl DevicesPage {
         } else {
             0.
         };
-        let columns = Columns::for_width(self.width - details);
-        v_flex()
+        div()
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(list::render_header(columns, cx))
-            .child(
-                div()
-                    .id("devices")
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .key_context(LIST_CONTEXT)
-                    .track_focus(&self.focus)
-                    .role(Role::List)
-                    .aria_label("Devices")
-                    .on_action(cx.listener(|this, _: &SelectNext, window, cx| {
-                        this.step(1, window, cx);
-                    }))
-                    .on_action(cx.listener(|this, _: &SelectPrevious, window, cx| {
-                        this.step(-1, window, cx);
-                    }))
-                    .on_action(cx.listener(|this, _: &SelectFirst, window, cx| {
-                        this.select_row(0, window, cx);
-                    }))
-                    .on_action(cx.listener(|this, _: &SelectLast, window, cx| {
-                        this.select_row(this.rows.len().saturating_sub(1), window, cx);
-                    }))
-                    .on_action(cx.listener(Self::copy_address))
-                    .child(
-                        uniform_list(
-                            "rows",
-                            self.rows.len(),
-                            cx.processor(move |this, range: Range<usize>, _, cx| {
-                                let now = Timestamp::now();
-                                let count = this.rows.len();
-                                range
-                                    .map(|index| {
-                                        let entry = this.rows[index].clone();
-                                        let is_selected = Some(entry.key) == this.selected;
-                                        list::render_row(
-                                            &entry,
-                                            (index, count),
-                                            is_selected,
-                                            columns,
-                                            now,
-                                            cx,
-                                        )
-                                    })
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .size_full()
-                        .track_scroll(&self.scroll),
-                    )
-                    .child(Scrollbar::vertical(&self.scroll)),
-            )
+            .text_size(BODY)
+            .on_action(cx.listener(Self::copy_address))
+            .child(DeviceTable::render(&self.table, self.width - details, cx))
     }
 }
 
@@ -613,7 +576,7 @@ impl Render for DevicesPage {
                     .id("devices")
                     .flex_1()
                     .min_h_0()
-                    .track_focus(&self.focus)
+                    .track_focus(&self.focus_handle(cx))
                     .child(placeholder),
             );
         }
@@ -635,7 +598,9 @@ impl Render for DevicesPage {
 mod tests {
     use std::time::Duration;
 
-    use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+    use gpui_kit::{
+        Pixels, Role, ScrollDelta, TestAppContext, point, size, test::TestWindowExt as _,
+    };
     use vicinity_core::{
         MacAddress,
         device::{Device, DeviceCollector, Neighbor, Observation},
@@ -647,7 +612,10 @@ mod tests {
     use super::*;
     use crate::{
         demo::{self, DemoEngine, Story},
-        ui::{Page, testing::TestWindow},
+        ui::{
+            Page,
+            testing::{TestWindow, drag_column_edge},
+        },
     };
 
     fn open(cx: &mut TestAppContext) -> TestWindow {
@@ -1026,9 +994,172 @@ mod tests {
         });
     }
 
+    /// Returns the selected row, the position of the rows, and the widths of the
+    /// columns.
+    fn view(test: &TestWindow, cx: &mut TestAppContext) -> (usize, Pixels, Vec<Pixels>) {
+        test.update(cx, |_, _| ());
+        cx.update(|cx| {
+            let page = test.shell.read(cx).devices_page().read(cx);
+            let table = page.table.read(cx);
+            let offset = table.vertical_scroll_handle.0.borrow().base_handle.offset();
+            let widths = (0..).map_while(|column| table.col_width(column));
+            (table.selected_row().unwrap(), offset.y, widths.collect())
+        })
+    }
+
     #[gpui_kit::test]
-    fn a_conflict_shows_both_devices(cx: &mut TestAppContext) {
+    fn an_update_keeps_the_view_of_the_list(cx: &mut TestAppContext) {
+        let engine = DemoEngine {
+            visitors: demo::crowd_of_devices(200),
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Devices, engine);
+        test.update(cx, |window, cx| window.press("cmd-r", cx));
+        test.update(cx, |window, cx| window.click(("device", 5_usize), cx));
+        test.update(cx, |window, cx| {
+            drag_column_edge(window, 2, px(-30.), cx);
+        });
+        test.update(cx, |window, cx| {
+            let delta = ScrollDelta::Pixels(point(px(0.), px(-900.)));
+            window.scroll("table-inner", delta, cx);
+        });
+        let before = view(&test, cx);
+        assert_eq!((before.0, before.1, before.2[2]), (5, px(-900.), px(98.)));
+        let key = page(&test, cx, |page, _| page.selected.unwrap());
+
+        // Another order moves the selected device to another row.
+        let list = cx.update(|cx| test.shell.read(cx).devices_page().clone());
+        list.update(cx, |page, cx| {
+            page.order = Order::Name;
+            page.arrange(cx);
+        });
+        let after = view(&test, cx);
+        assert_ne!(after.0, before.0);
+        assert_eq!((after.1, &after.2), (before.1, &before.2));
+        page(&test, cx, |page, _| {
+            assert_eq!(page.rows[after.0].key, key);
+            assert_eq!(page.selected, Some(key));
+        });
+
+        // An update of the model keeps the order, too.
+        let model = cx.update(|cx| test.shell.read(cx).devices().clone());
+        let names = |cx: &mut TestAppContext| {
+            page(&test, cx, |page, _| {
+                page.rows
+                    .iter()
+                    .map(|row| row.name.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let order = names(cx);
+        model.update(cx, |_, cx| cx.notify());
+        assert_eq!(view(&test, cx), after);
+        assert_eq!(names(cx), order);
+    }
+
+    #[gpui_kit::test]
+    fn a_column_keeps_its_width_while_it_is_hidden(cx: &mut TestAppContext) {
         let test = open(cx);
+        test.update(cx, |window, cx| {
+            drag_column_edge(window, 1, px(40.), cx);
+        });
+        let widths = |test: &TestWindow, cx: &mut TestAppContext| {
+            test.update(cx, |_, _| ());
+            cx.update(|cx| {
+                let table = test.shell.read(cx).devices_page().read(cx).table.read(cx);
+                (0..)
+                    .map_while(|column| table.col_width(column))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let before = widths(&test, cx);
+        assert_eq!((before.len(), before[1]), (4, px(220.)));
+        cx.simulate_window_resize(test.window, size(px(960.), px(700.)));
+        test.update(cx, |window, cx| window.press("down", cx));
+        let narrow = widths(&test, cx);
+        assert_eq!(narrow.len(), 2);
+        // The table fits into the page.
+        let width = narrow
+            .iter()
+            .copied()
+            .fold(px(0.), |sum, width| sum + width);
+        assert!(width <= px(960. - 220. - DETAILS_WIDTH), "{width}");
+        cx.simulate_window_resize(test.window, size(px(1_280.), px(2_000.)));
+        test.update(cx, |window, cx| window.press("escape", cx));
+        assert_eq!(widths(&test, cx), before);
+    }
+
+    #[gpui_kit::test]
+    fn the_keyboard_moves_the_selection(cx: &mut TestAppContext) {
+        let test = open(cx);
+        for (key, row) in [
+            ("j", 0),
+            ("j", 1),
+            ("k", 0),
+            ("cmd-down", 15),
+            ("j", 15),
+            ("cmd-up", 0),
+            ("pagedown", 15),
+            ("home", 0),
+        ] {
+            test.update(cx, |window, cx| window.press(key, cx));
+            assert_eq!(view(&test, cx).0, row, "{key}");
+            page(&test, cx, |page, _| {
+                assert_eq!(page.selected, Some(page.rows[row].key), "{key}");
+            });
+        }
+        // The Escape key closes the details.
+        test.update(cx, |window, cx| window.press("escape", cx));
+        assert_eq!(page(&test, cx, |page, _| page.selected), None);
+        test.update(cx, |window, _| {
+            assert!(window.try_find("close-details").is_none());
+            assert_eq!(window.find(("device", 0_usize)).selected(), Some(false));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_of_a_row_copies_the_address(cx: &mut TestAppContext) {
+        let test = open(cx);
+        test.update(cx, |window, cx| window.right_click(("device", 1_usize), cx));
+        test.update(cx, |window, cx| {
+            window.press("down", cx);
+            window.press("enter", cx);
+        });
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some("192.168.4.23"));
+        // The menu does not change the selection.
+        assert_eq!(page(&test, cx, |page, _| page.selected), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_screen_reader_reads_the_state_of_a_row(cx: &mut TestAppContext) {
+        let test = open(cx);
+        test.update(cx, |window, _| {
+            let row = window.find(("device", 0_usize));
+            assert_eq!(row.role(), Some(Role::Row));
+            assert_eq!(row.selected(), Some(false));
+            let label = row.label().unwrap();
+            assert!(label.starts_with("Dream Router, Router, "), "{label}");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_shows_a_device_that_the_search_hides(cx: &mut TestAppContext) {
+        let test = open(cx);
+        let macs = show_conflict(&test, cx);
+        test.update(cx, |window, cx| window.click(("device", 0_usize), cx));
+        test.update(cx, |window, cx| window.press("cmd-f", cx));
+        test.update(cx, |window, cx| window.input("router", cx));
+        test.update(cx, |window, cx| window.click("conflict-0-1", cx));
+        let (row, ..) = view(&test, cx);
+        page(&test, cx, |page, _| {
+            assert_eq!(page.selected, Some(DeviceKey::Mac(macs[1])));
+            assert_eq!(page.rows[row].key, DeviceKey::Mac(macs[1]));
+        });
+    }
+
+    /// Adds an address that two devices share, and returns the devices.
+    fn show_conflict(test: &TestWindow, cx: &mut TestAppContext) -> Vec<MacAddress> {
         let (at, mut snapshot) = demo::snapshots(Story::Good).pop().unwrap();
         let macs: Vec<_> = demo::present_devices()
             .iter()
@@ -1043,6 +1174,13 @@ mod tests {
         }];
         let connection = cx.update(|cx| test.shell.read(cx).connection().clone());
         connection.update(cx, |connection, cx| connection.receive(snapshot, at, cx));
+        macs
+    }
+
+    #[gpui_kit::test]
+    fn a_conflict_shows_both_devices(cx: &mut TestAppContext) {
+        let test = open(cx);
+        let macs = show_conflict(&test, cx);
         test.update(cx, |window, cx| window.click("conflict-0-1", cx));
         assert_eq!(
             page(&test, cx, |page, _| page.selected),

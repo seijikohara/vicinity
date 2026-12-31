@@ -9,6 +9,7 @@ mod pages;
 mod palette;
 mod shell;
 mod sidebar;
+mod table;
 #[cfg(test)]
 mod testing;
 mod title_bar;
