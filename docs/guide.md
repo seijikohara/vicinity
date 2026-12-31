@@ -532,10 +532,11 @@ A scan contacts only the addresses of your own network:
 | Each device in the range that offers a UPnP description | A request for the description |
 | Each device in the range that answers with WS-Discovery | An unencrypted request (HTTP) for the name, the manufacturer, and the model. A device can receive up to 4 requests, because one device can announce several descriptions. |
 | Each device that answers with WS-Discovery over IPv6, but not from an IPv4 address in the range | The same request for the name, the manufacturer, and the model |
-| A name server inside your network | Questions for the host names of the devices |
+| The name servers inside your network | Questions for the host names of the devices |
 
 - **Name servers:** Vicinity does not send the addresses of your devices to a name server outside your network.
-- **Order of the name servers:** Vicinity asks only one name server. A server that you entered in System Settings comes before the servers of the network.
+- **Order of the name servers:** A server that you entered in System Settings comes before the servers of the network.
+- **Several name servers:** Vicinity asks the next server only for the devices whose names the previous servers do not know. A scan asks at most 3 name servers.
 - **Descriptions:** Vicinity requests a description only from the address that answered. If the answer names another device, Vicinity does not contact the other device.
 
 ### Check ports and wake
