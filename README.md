@@ -1,34 +1,33 @@
 <div align="center">
 
-<img src="docs/images/icon.png" alt="" width="112">
+<img src="docs/images/icon.png" alt="Icon of Vicinity" width="112">
 
 # Vicinity
 
-**Find out where your connection fails, and what is on your network**
+**Vicinity finds out where your connection fails and which devices are on your network**
 
 [![CI](https://github.com/seijikohara/vicinity/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/seijikohara/vicinity/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/seijikohara/vicinity?label=release)](https://github.com/seijikohara/vicinity/releases/latest)
 [![License](https://img.shields.io/github/license/seijikohara/vicinity)](LICENSE)
 
-[Install](#install) | [User guide](docs/guide.md) | [Contribute](CONTRIBUTING.md)
+[Install](#install) | [First steps](#first-steps) | [Limits](#limits) | [User guide](docs/guide.md) | [Contribute](CONTRIBUTING.md)
 
 </div>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/diagnosis-problem-dark.png">
-  <img src="docs/images/diagnosis-problem-light.png" alt="The way from this Mac to the Internet with a problem at the provider, a chart of the response times, and a finding with three steps">
+  <img src="docs/images/diagnosis-problem-light.png" alt="The page Diagnosis with the title “Data gets lost between your router and the provider”. The page shows the way from the Mac to the Internet with a problem at the provider, a chart of the response times, and a finding with three steps.">
 </picture>
 
 Vicinity is a network and Wi-Fi scanner for Macs with Apple silicon.
-It is a native app, written in Rust. [GPUI](https://gpui.rs) draws the window on the GPU.
 
-- **Diagnosis:** Vicinity measures each part of your connection: signal, access point, router, name lookup, provider, and Internet. It names the part with the problem.
-- **Steps instead of numbers only:** Each finding explains the problem in plain words, shows the measured values, and lists what you can do.
-- **Speed:** A test measures the download speed, the upload speed, and the delay under load. It runs only when you start it.
-- **Devices:** A scan finds the devices on your network with their names, manufacturers, models, and services. Vicinity estimates the kind of each device and shows its reasons.
-- **New devices:** Vicinity remembers your devices and marks each device that it has never seen before. You can add names and notes.
+- **Diagnosis:** Vicinity measures each part of your connection: signal, access point, router, name lookup, provider, and Internet. The page names the part with the problem.
+- **Next steps:** Each finding explains the problem in plain words, shows the measured values, and lists what you can do.
+- **Speed:** A test measures the download speed, the upload speed, and the delay under load. The test runs only when you start it.
+- **Devices:** A scan finds the devices on your network with their names, manufacturers, models, and services. Vicinity estimates the kind of each device and shows the reasons.
+- **Unknown devices:** Vicinity remembers your devices and marks each device that appears for the first time. You can add names and notes.
 - **Wi-Fi channels:** A chart shows the networks nearby with the width of their channels. Vicinity recommends a channel and gives the reason.
-- **Local records:** Vicinity contains no account and no telemetry. Your devices and measurements stay on your Mac. [Privacy](#privacy) lists every connection.
+- **Local records:** Vicinity contains no account and no telemetry. Your devices and measurements stay on your Mac, and [Privacy](#privacy) lists every connection.
 
 ## Install
 
@@ -123,61 +122,71 @@ gh attestation verify Vicinity-arm64.zip --repo seijikohara/vicinity
 
 ## First steps
 
-The measurements start when you open the app:
+The measurements start when you open the app.
 
 | Goal | Action |
 | --- | --- |
-| Find the cause of a slow connection | Press <kbd>⌘1</kbd>, and read the first finding |
-| See the values of one part | Click the part, such as **Router** |
-| Measure the speed of your connection | Press <kbd>⌘1</kbd>, and click **Measure the speed** below the findings |
-| Send the results to your provider | Click **Copy report**, and paste the text into a message |
-| Find the devices on your network | Press <kbd>⌘2</kbd>, and click **Scan** |
-| Name a device | Click the device, and change the name in the details |
-| See which services a device offers | Click the device, and click **Check ports** |
-| Find a better Wi-Fi channel | Press <kbd>⌘3</kbd>, and read the advice below the chart |
-| Find a command | Press <kbd>⌘K</kbd> |
+| Find the cause of a slow connection | Press <kbd>⌘1</kbd>, and read the first finding. |
+| See the values of one part | Click the part, such as **Router**. |
+| Measure the speed of your connection | Press <kbd>⌘1</kbd>, and click **Measure the speed** below the findings. |
+| Send the results to your provider | Click **Copy report**, and paste the text into a message. |
+| Find the devices on your network | Press <kbd>⌘2</kbd>, and click **Scan**. |
+| Name a device | Click the device, and change the name in the details. |
+| See which services a device offers | Click the device, and click **Check ports**. |
+| Find a less busy Wi-Fi channel | Press <kbd>⌘3</kbd>, and read the advice below the chart. |
+| Find a command | Press <kbd>⌘K</kbd>. |
 
-Scan only a network that you own or administer.
-
-The [user guide](docs/guide.md) explains all pages, the settings, and all keyboard shortcuts.
+> [!IMPORTANT]
+> Scan only a network that you own or administer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/devices-dark.png">
-  <img src="docs/images/devices-light.png" alt="The list of the devices with two new devices, and the details of a speaker">
+  <img src="docs/images/devices-light.png" alt="The page Devices with 16 devices. Two devices have the label “New”, and one of them has the state “No answer”. The details show a speaker with its addresses, model, and services.">
 </picture>
+
+The [user guide](docs/guide.md) explains all pages, the settings, and all keyboard shortcuts.
 
 ## Privacy
 
-Vicinity sends no measurements, no names, and no records to anyone.
-It contacts only these destinations:
+Vicinity sends no measurements, no names, and no records to anyone. The app contacts only the destinations in the table:
 
 | Destination | Time | Content |
 | --- | --- | --- |
 | Your router | Every second | An echo request (ping) |
-| `1.1.1.1`, `8.8.8.8`, and their IPv6 addresses | Every second | An echo request. The settings contain the list of these servers. |
+| `1.1.1.1`, `8.8.8.8`, and their IPv6 addresses | Every second | An echo request. You can change the list of the servers in the settings. |
 | The name servers of your Mac | Every 2 seconds | A question for the address of `apple.com` |
 | `captive.apple.com` | Every 30 seconds, or every 5 seconds without a connection | An unencrypted request for a web page, which finds sign-in pages |
 | Servers of Apple for speed tests | Only after you click **Measure the speed** | As much data as your connection permits for up to 30 seconds |
 | The devices on your network | Only during a scan | Short messages to at most 1,022 addresses and to all devices of your own network, also over IPv6 |
 | One device that you select | Only after you click **Check ports** or **Wake** | An echo request and connections to 100 ports, or a wake message |
 
-- To stop the regular requests, click **Pause** or close the window.
-- To stop the requests to `captive.apple.com`, turn off **Look for a sign-in page** in the settings.
-- The user guide lists [the details of each request](docs/guide.md#what-vicinity-sends), also with a VPN.
-
-Vicinity stores the records of your devices in `~/Library/Application Support/Vicinity/devices.json`.
+- **Stop the regular requests:** Click **Pause**, or close the window.
+- **Stop the requests to `captive.apple.com`:** Turn off **Look for a sign-in page** in the settings.
+- **Details:** The user guide lists the [content of each request](docs/guide.md#what-vicinity-sends), also with a VPN.
+- **Records:** Vicinity stores the records of your devices in `~/Library/Application Support/Vicinity/devices.json`.
 
 ## Limits
 
+### Devices
+
 - **Size of a scan:** One scan covers at most a /22 network, which has 1,022 addresses. In a larger network, select one part after the other.
-- **Missing devices:** A scan can miss a device that sleeps or that ignores all requests. Most devices without an IPv4 address appear only if they answer a request to all devices or are in the address table of macOS.
-- **Devices that left:** macOS keeps the address of a device for up to 20 minutes. During this time, the list shows the device with the state **No answer**. A device that sleeps or ignores requests has the same state.
-- **Estimated values:** The kind of a device is an estimate. Private MAC addresses do not reveal the manufacturer, and a device can change them.
-- **Names of Wi-Fi networks:** Without the location permission, macOS hides the names and the BSSIDs. The country then comes from the region in System Settings.
-- **Other Wi-Fi devices:** Vicinity shows access points. It cannot show the devices that use other Wi-Fi networks.
-- **Channel rules:** The list of the permitted channels in each country is cautious. It can omit a channel that your country permits.
+- **Missing devices:** A scan can miss a device that sleeps or that ignores all requests.
+- **Devices without an IPv4 address:** Most of the devices appear only if they answer a request to all devices or are in the address table of macOS. The reason is that a network has too many IPv6 addresses to ask each one.
+- **Devices that left:** macOS keeps the address of a device for up to 20 minutes. Until then, the list shows the device with the state **No answer**, like a device that sleeps or ignores requests.
+- **Estimated values:** The kind of a device is an estimate from its model, names, services, and manufacturer.
+- **Private addresses:** A private hardware address (MAC) does not reveal the manufacturer. A device can change the address and then appears as a new device.
+- **Company networks:** Some companies forbid scans. Ask the administrator before you scan the network of a company.
+
+### Wi-Fi
+
+- **Names of Wi-Fi networks:** Without the location permission, macOS hides the names and the BSSIDs. Vicinity then uses the region in System Settings as the country.
+- **Other Wi-Fi devices:** Vicinity shows access points, but not the devices that use other Wi-Fi networks.
+- **Channel rules:** The list of the permitted channels omits each channel with an uncertain rule. The list can therefore omit a channel that your country permits.
 - **Router:** Vicinity does not change your router. Change the channel in the settings of the router.
-- **Company networks:** Some companies forbid scans. Ask the administrator before you scan such a network.
+
+### Speed and scope
+
+- **Servers of the speed test:** The test uses only servers of Apple, because Vicinity runs the test of macOS.
 - **Languages:** The app is available only in English.
 - **Not included:** Vicinity does not capture packets or search for vulnerabilities.
 
@@ -189,7 +198,7 @@ Vicinity stores the records of your devices in `~/Library/Application Support/Vi
 | [Fing](https://www.fing.com) | Devices that the app recognizes, and a mark for new devices |
 | [WiFi Explorer](https://www.intuitibits.com/products/wifiexplorer/) | A chart of the Wi-Fi channels with the signal and the width of each network |
 
-Vicinity is an independent project. It contains no code from these products.
+Vicinity is an independent project and contains no code from the listed products.
 
 ## License
 
