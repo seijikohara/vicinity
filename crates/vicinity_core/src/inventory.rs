@@ -217,20 +217,19 @@ pub enum Coverage {
 }
 
 impl Coverage {
-    /// Returns whether the scan asked `device` for an answer. Each scan asks all
-    /// devices over IPv6.
+    /// Returns whether the scan asked `device` for an answer.
     fn has_asked(self, device: &Device) -> bool {
+        let mut ipv4 = device.addresses.iter().filter_map(|address| match address {
+            IpAddr::V4(address) => Some(*address),
+            IpAddr::V6(_) => None,
+        });
+        let has_ipv4 = ipv4.clone().next().is_some();
         match self {
-            Self::Complete(_) => true,
-            Self::Part(range) => {
-                let mut ipv4 = device.addresses.iter().filter_map(|address| match address {
-                    IpAddr::V4(address) => Some(*address),
-                    IpAddr::V6(_) => None,
-                });
-                let has_ipv4 = ipv4.clone().next().is_some();
-                !has_ipv4 || ipv4.any(|address| range.contains(address))
-            }
             Self::Canceled => false,
+            // The range contains only IPv4 addresses.
+            _ if !has_ipv4 => device.is_asked_over_ipv6,
+            Self::Complete(_) => true,
+            Self::Part(range) => ipv4.any(|address| range.contains(address)),
         }
     }
 }
@@ -447,7 +446,10 @@ impl DeviceRecord {
 
 #[cfg(test)]
 mod tests {
-    use std::{net::Ipv4Addr, time::Duration};
+    use std::{
+        net::{Ipv4Addr, Ipv6Addr},
+        time::Duration,
+    };
 
     use super::*;
     use crate::{
@@ -729,15 +731,21 @@ mod tests {
     }
 
     #[test]
-    fn asks_all_devices_without_an_ipv4_address() {
-        let mut collector = DeviceCollector::default();
-        collector.observe(Observation::Neighbor(Neighbor {
-            address: IpAddr::from([0xfe80, 0, 0, 0, 0, 0, 0, 1]),
-            mac: mac(1),
-        }));
-        let mut scans = Scans::new();
-        scans.scan(&collector.devices(), Coverage::Part(range(1, 99)));
-        assert_eq!(scans.network().devices[0].reaction, Reaction::Silent);
+    fn a_device_without_an_ipv4_address_is_silent_only_after_a_request() {
+        let address = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        for coverage in [complete(), Coverage::Part(range(1, 99))] {
+            let mut collector = DeviceCollector::default();
+            collector.observe(Observation::Neighbor(Neighbor {
+                address: address.into(),
+                mac: mac(1),
+            }));
+            let mut scans = Scans::new();
+            scans.scan(&collector.devices(), coverage);
+            assert_eq!(scans.reaction(1), Reaction::Unasked);
+            collector.observe(Observation::AskedOverIpv6(address));
+            scans.scan(&collector.devices(), coverage);
+            assert_eq!(scans.reaction(1), Reaction::Silent);
+        }
     }
 
     #[test]

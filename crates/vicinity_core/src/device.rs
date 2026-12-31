@@ -1,6 +1,11 @@
 //! The devices of the local network, combined from the answers of a scan.
 
-use std::{collections::HashMap, fmt, net::IpAddr, time::Duration};
+use std::{
+    collections::HashMap,
+    fmt,
+    net::{IpAddr, Ipv6Addr},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +114,9 @@ pub struct Device {
     /// Whether the device itself sent an answer or an announcement. The address
     /// tables and the name server can also contain a device that left.
     pub has_answered: bool,
+    /// Whether the scan sent a request to an IPv6 address of the device. The range
+    /// of a scan tells which IPv4 addresses the scan asked.
+    pub is_asked_over_ipv6: bool,
     /// Whether the device is the router.
     pub is_router: bool,
     /// Whether the device is this Mac.
@@ -132,6 +140,7 @@ impl Device {
             has_netbios: false,
             latency: None,
             has_answered: false,
+            is_asked_over_ipv6: false,
             is_router: false,
             is_this_mac: false,
             classification: Classification::default(),
@@ -184,6 +193,7 @@ impl Device {
         self.add_services(&other.services);
         self.has_netbios |= other.has_netbios;
         self.has_answered |= other.has_answered;
+        self.is_asked_over_ipv6 |= other.is_asked_over_ipv6;
         self.is_router |= other.is_router;
         self.is_this_mac |= other.is_this_mac;
     }
@@ -215,6 +225,8 @@ pub enum Observation {
         /// The time until the answer.
         latency: Duration,
     },
+    /// The scan sent an echo request to the IPv6 address of the device.
+    AskedOverIpv6(Ipv6Addr),
     /// The device announces itself through Bonjour.
     Bonjour(BonjourHost),
     /// The device describes itself through UPnP.
@@ -292,6 +304,7 @@ impl DeviceCollector {
             | Observation::NetBios { address, .. }
             | Observation::ReverseName { address, .. }
             | Observation::Router(address) => self.find(*address, None),
+            Observation::AskedOverIpv6(address) => self.find((*address).into(), None),
         };
         let device = self.devices[index].as_mut()?;
         let before = device.clone();
@@ -384,13 +397,15 @@ fn apply(device: &mut Device, observation: Observation) {
         | Observation::Upnp { .. }
         | Observation::NetBios { .. }
         | Observation::ThisMac { .. } => true,
-        Observation::Neighbor(_) | Observation::ReverseName { .. } | Observation::Router(_) => {
-            false
-        }
+        Observation::Neighbor(_)
+        | Observation::AskedOverIpv6(_)
+        | Observation::ReverseName { .. }
+        | Observation::Router(_) => false,
     };
     match observation {
         Observation::Neighbor(_) => {}
         Observation::Echo { latency, .. } => device.latency = Some(latency),
+        Observation::AskedOverIpv6(_) => device.is_asked_over_ipv6 = true,
         Observation::Bonjour(host) => {
             device.name = host.name.or_else(|| device.name.take());
             device.host_name = Some(host.host_name);
