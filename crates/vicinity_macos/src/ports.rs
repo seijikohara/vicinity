@@ -14,7 +14,7 @@ use vicinity_core::{
     device::Neighbor,
     network::Interface,
     port_pace::{LONGEST_TIMEOUT, PortPace, SILENT_PORTS, TimeLeft},
-    ports::Port,
+    ports::{Port, SHOWN_PORTS},
 };
 
 use crate::{
@@ -344,6 +344,9 @@ impl<'a> Check<'a> {
         if state == State::Open {
             let port = Port::of(attempt.port);
             self.open.push(port);
+            if self.open.len() > SHOWN_PORTS {
+                close_with_reset(&attempt.socket);
+            }
             (self.on_event)(PortEvent::Open(port));
         }
     }
@@ -397,6 +400,19 @@ impl Attempt {
         self.socket
             .take_error()?
             .map_or_else(|| Ok(connected_state(&self.socket)), state_of)
+    }
+}
+
+/// Makes the end of the connection a reset instead of a normal end.
+///
+/// This Mac ends the connections first, so macOS reserves the source port of each
+/// one for 30 seconds. macOS has 16,384 of the ports for all apps. A firewall that
+/// accepts every connection would use all of them in a check of all ports, and no
+/// app could then open a connection. A reset frees the port at once.
+fn close_with_reset(socket: &Socket) {
+    if let Err(error) = socket.set_linger(Some(Duration::ZERO)) {
+        // The device can end the connection first, which also frees the port.
+        log::info!("the connection ends without a reset: {error}");
     }
 }
 
@@ -478,7 +494,8 @@ fn find_owner(
 mod tests {
     use std::{
         cell::Cell,
-        net::{Ipv4Addr, TcpListener},
+        io::{Read as _, Write as _},
+        net::{Ipv4Addr, TcpListener, TcpStream},
     };
 
     use super::*;
@@ -650,6 +667,27 @@ mod tests {
         let (result, done, open) = run(11, || Err(Error::AddressReused));
         assert!(result.is_ok(), "{result:?}");
         assert_eq!((done, open), (20, 20));
+    }
+
+    #[test]
+    fn many_open_ports_leave_no_reserved_source_ports() {
+        const RESETS: usize = 40;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ports = vec![port_of(&listener); SHOWN_PORTS + RESETS];
+        let address = listener.local_addr().unwrap();
+        // Returns the number of connections with a normal end. macOS can remove a
+        // connection with a reset from the queue, so a last one with data follows.
+        let server = thread::spawn(move || {
+            let ends = listener.incoming().map(|stream| stream?.read(&mut [0]));
+            let ends = ends.take_while(|end| !matches!(end, Ok(1)));
+            ends.filter(|end| matches!(end, Ok(0))).count()
+        });
+        let open = check_ports(&this_mac(), &ports, 0, &Control::default(), |_| {});
+        assert_eq!(open.unwrap().len(), SHOWN_PORTS + RESETS);
+        let mut last = TcpStream::connect(address).unwrap();
+        last.write_all(b"x").unwrap();
+        // The other connections ended with a reset.
+        assert_eq!(server.join().unwrap(), SHOWN_PORTS);
     }
 
     #[test]
