@@ -182,10 +182,10 @@ To stop a scan, press <kbd>⌘.</kbd>.
 | **New** | Vicinity found the device for the first time after the first complete scan of this network. |
 | **Shared address** | Two devices use the same address. |
 | **This Mac** | The device is your Mac. |
-| **Here now** | A scan found the device in the last 15 minutes. |
-| **No answer** | The latest scan asked the device, but got no answer. Only the address table of macOS contains the device. |
-| **No answer yet** | The first scan with the device still waits for an answer. |
-| **Seen … ago** | The last scan that found the device is older. |
+| **Here now** | The device answered a scan in the last 15 minutes. |
+| **No answer** | A scan asked the device in the last 15 minutes, but got no answer. Only the address table of macOS contains the device. |
+| **No answer yet** | Only the address table of macOS contains the device. The running scan still waits for an answer, or no scan asked the device. |
+| **Seen … ago** | The latest answer or question is older, or a later scan did not find a device with the state **No answer**. |
 
 The state **No answer** has several possible causes:
 
@@ -193,7 +193,8 @@ The state **No answer** has several possible causes:
 - The device sleeps. Phones and tablets often sleep while nobody uses them.
 - The device ignores the requests, for example because of its firewall.
 
-A canceled scan does not change the state of a device that it did not reach.
+A canceled scan, or a scan of another part of the network, does not ask each device.
+Without a question and an answer, the state and the time of a device do not change.
 
 After the first complete scan of a network, Vicinity treats all its devices as known.
 Each later device gets the label **New** until you mark it as known.

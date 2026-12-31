@@ -87,7 +87,10 @@ impl DevicesPage {
                 this.child(self.render_operations(
                     record,
                     // A device that ignores a scan can still have open ports.
-                    matches!(entry.presence, Presence::Here | Presence::Silent),
+                    matches!(
+                        entry.presence,
+                        Presence::Here | Presence::Silent | Presence::Waiting
+                    ),
                     entry.is_this_mac,
                     cx,
                 ))

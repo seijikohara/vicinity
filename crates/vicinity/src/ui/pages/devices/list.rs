@@ -178,7 +178,7 @@ pub(super) fn state(entry: &DeviceEntry, now: Timestamp) -> String {
         _ if entry.is_this_mac => "This Mac".to_owned(),
         (Presence::Here, _) => "Here now".to_owned(),
         (Presence::Silent, _) => "No answer".to_owned(),
-        (_, None) => "No answer yet".to_owned(),
+        (Presence::Waiting, _) | (_, None) => "No answer yet".to_owned(),
         (_, Some(time)) => format::seen(time, now),
     }
 }
@@ -385,8 +385,9 @@ mod tests {
         assert_eq!(state(&entry, now), "Seen 2 h ago");
         entry.presence = Presence::Silent;
         assert_eq!(state(&entry, now), "No answer");
-        // The running scan found the device in the address table.
-        entry.presence = Presence::Unknown;
+        // No scan asked the device so far. A running scan has no time yet.
+        entry.presence = Presence::Waiting;
+        assert_eq!(state(&entry, now), "No answer yet");
         entry.last_seen = None;
         assert_eq!(state(&entry, now), "No answer yet");
         entry.is_this_mac = true;
