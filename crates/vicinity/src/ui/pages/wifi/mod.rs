@@ -24,7 +24,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px,
 };
 use vicinity_core::{
     channel::{Band, Channel},
@@ -271,7 +271,7 @@ impl WifiPage {
                         .on_click(dispatch(Refresh)),
                 ),
             ),
-            _ => return Some(reading("Looking for Wi-Fi networks", cx).into_any_element()),
+            _ => return Some(reading("Looking for Wi-Fi networks").into_any_element()),
         };
         Some(placeholder.into_any_element())
     }
@@ -466,7 +466,7 @@ fn connection_facts(
 }
 
 /// Shows the best channel with the reason.
-fn render_advice(analysis: &BandAnalysis, cx: &App) -> Div {
+fn render_advice(analysis: &BandAnalysis, cx: &App) -> Alert {
     let theme = cx.theme();
     let is_good = analysis.current.is_some() && analysis.better_channel().is_none();
     let (icon, color) = if is_good {
@@ -475,34 +475,17 @@ fn render_advice(analysis: &BandAnalysis, cx: &App) -> Div {
         (IconName::Lightbulb, theme.primary)
     };
     let has_change = analysis.current.is_some() && !is_good;
-    h_flex()
-        .items_start()
-        .gap_3()
-        .p_3()
-        .rounded(theme.radius_lg)
-        .border_1()
-        .border_color(theme.border)
+    let mut advice = analysis.advice.clone();
+    if has_change {
+        advice.push_str(
+            " To change the channel, open the settings of your router. Vicinity does not change \
+             the router.",
+        );
+    }
+    Alert::new("advice", advice)
+        .icon(Icon::new(icon).text_color(color))
+        .title(recommendation(analysis))
         .text_size(BODY)
-        .line_height(relative(1.5))
-        .child(Icon::new(icon).small().mt_0p5().text_color(color))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(div().font_semibold().child(recommendation(analysis)))
-                .child(
-                    div()
-                        .text_color(theme.muted_foreground)
-                        .child(analysis.advice.clone()),
-                )
-                .when(has_change, |this| {
-                    this.child(
-                        "To change the channel, open the settings of your router. Vicinity does \
-                         not change the router.",
-                    )
-                }),
-        )
 }
 
 impl Render for WifiPage {

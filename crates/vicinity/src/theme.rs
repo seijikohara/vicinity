@@ -167,6 +167,11 @@ mod tests {
                         );
                     }
                 }
+                // An alert colors its surface with 4% of the color of its text.
+                for text in [theme.info, theme.success, theme.warning, theme.danger] {
+                    let surface = composite(text.opacity(0.04), theme.background);
+                    assert!(contrast(text, surface) >= TEXT, "{appearance:?}: {text}");
+                }
                 assert!(contrast(theme.primary_foreground, theme.primary) >= TEXT);
                 assert!(contrast(theme.danger_foreground, theme.danger) >= TEXT);
                 for health in [Health::Good, Health::Impaired, Health::Failed] {

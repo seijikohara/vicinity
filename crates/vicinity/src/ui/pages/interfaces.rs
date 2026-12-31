@@ -19,7 +19,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px,
 };
 use vicinity_core::{
     interfaces::{InterfaceDetails, InterfaceState},
@@ -223,19 +223,11 @@ impl InterfacesPage {
     ) -> Div {
         let facts = self.model.read(cx).facts(details);
         let name = details.interface.name.clone();
-        let problems = problems.iter().map(|problem| {
-            h_flex()
-                .items_start()
-                .gap_2()
+        let problems = problems.iter().enumerate().map(|(index, problem)| {
+            Alert::warning(("problem", index), problem.clone())
+                .small()
+                .icon(IconName::TriangleAlert)
                 .text_size(BODY)
-                .line_height(relative(1.5))
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .small()
-                        .mt_0p5()
-                        .text_color(cx.theme().yellow),
-                )
-                .child(div().flex_1().min_w_0().child(problem.clone()))
         });
         let columns = [("network", &facts.network), ("link", &facts.link)]
             .into_iter()
@@ -355,7 +347,7 @@ impl Render for InterfacesPage {
                     ),
                 )
                 .into_any_element(),
-                None => reading("Reading the interfaces", cx).into_any_element(),
+                None => reading("Reading the interfaces").into_any_element(),
             });
         };
         let (used, unused): (Vec<_>, Vec<_>) =

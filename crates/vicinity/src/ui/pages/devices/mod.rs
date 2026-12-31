@@ -740,14 +740,19 @@ mod tests {
         assert!(problem(cx).unwrap().contains("at least one port"));
         enter("22, 80-70", cx);
         assert!(problem(cx).unwrap().contains("“80-70”"));
-        test.update(cx, |window, _| {
-            assert!(window.try_find("ports-problem").is_some())
-        });
+        let shows_problem = |cx: &mut TestAppContext| {
+            test.update(cx, |window, _| {
+                let texts = gpui_kit::base::test_support::texts(window);
+                texts.iter().any(|text| text.text().contains("“80-70”"))
+            })
+        };
+        assert!(shows_problem(cx));
         assert_eq!(checks(&test), [""; 0]);
         assert_eq!(values(cx).own_ports, "");
 
         enter("22, 8090-8099", cx);
         assert_eq!(problem(cx), None);
+        assert!(!shows_problem(cx));
         assert_eq!(values(cx).own_ports, "22, 8090-8099");
         assert_eq!(checks(&test).len(), 1);
         assert!(checks(&test)[0].ends_with(" from 0 to 11"));

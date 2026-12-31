@@ -1,21 +1,23 @@
 //! Small elements that several parts of the window share.
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement, IntoElement,
-    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
+    AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         accordion::Accordion,
         alert::Alert,
         description_list::{DescriptionItem, DescriptionList},
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
+        form::Field,
         h_flex,
         spinner::Spinner,
         tag::Tag,
     },
     div,
     prelude::FluentBuilder as _,
-    px, rems, transparent_black,
+    px, rems,
 };
 
 use super::notices;
@@ -29,18 +31,10 @@ const EXPLANATION_WIDTH: f32 = 440.;
 /// The width of the names in a list of facts.
 const FACT_NAME_WIDTH: Rems = rems(6.);
 
-/// Lets the Tab key reach an element, and shows a border around the element with
-/// the keyboard focus.
-pub fn tab_stop<E: InteractiveElement + Styled>(element: E, cx: &App) -> E {
-    let ring = cx.theme().ring;
-    element
-        .tab_index(0)
-        .border_1()
-        .border_color(transparent_black())
-        .focus_visible(move |this| this.border_color(ring))
-}
-
 /// Shows secondary information.
+///
+/// The `Label` of GPUI Kit needs a name of its own for each use in a loop. It
+/// accepts no other elements next to its text.
 pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_size(CAPTION)
@@ -86,16 +80,30 @@ pub fn empty(
 }
 
 /// Shows that a page reads its content.
-pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
-    h_flex()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .text_size(BODY)
-        .text_color(cx.theme().muted_foreground)
-        .child(Spinner::new().small())
-        .child(text.into())
+pub fn reading(text: impl Into<SharedString>) -> Empty {
+    Empty::new().size_full().header(
+        EmptyHeader::new()
+            .media(EmptyMedia::new().child(Spinner::new()))
+            .description(EmptyDescription::new().text_size(BODY).child(text.into())),
+    )
+}
+
+/// Shows why an operation failed, next to its button. `reason` has no full stop.
+pub fn failure(id: &'static str, reason: &str) -> impl IntoElement + use<> {
+    let alert = Alert::error("failure", format!("{reason}."))
+        .small()
+        .icon(IconName::CircleAlert)
+        .text_size(BODY);
+    div().id(id).test_support().child(alert)
+}
+
+/// Shows an input with the reason why its text is not valid. `problem` has no
+/// full stop.
+pub fn field(problem: Option<&str>) -> Field {
+    Field::new()
+        .label_indent(false)
+        .flex_none()
+        .when_some(problem, |this, problem| this.error(format!("{problem}.")))
 }
 
 /// Shows an important state above the content of a page.
@@ -128,6 +136,8 @@ pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) 
 }
 
 /// Shows the name of a part of a page.
+///
+/// GPUI Kit has no component for a heading.
 pub fn section(title: impl Into<SharedString>) -> impl IntoElement {
     let title = title.into();
     div()

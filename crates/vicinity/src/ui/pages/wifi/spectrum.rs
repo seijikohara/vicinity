@@ -1,4 +1,6 @@
 //! The networks of a band, with their channels and signals.
+//!
+//! GPUI Kit has no chart whose areas start and end at their own frequencies.
 
 use gpui_kit::{
     App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,

@@ -4,6 +4,7 @@ use gpui_kit::{
     App, Context, Div, IntoElement, ParentElement as _, Rems, SharedString, Styled as _,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        alert::Alert,
         description_list::{DescriptionItem, DescriptionList},
         h_flex,
         table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
@@ -83,7 +84,7 @@ pub(super) fn render(
     content.child(section("Findings")).children(findings)
 }
 
-fn render_no_problem(is_measured: bool, cx: &App) -> Div {
+fn render_no_problem(is_measured: bool, cx: &App) -> Alert {
     let (health, title, explanation) = if is_measured {
         (
             Health::Good,
@@ -99,21 +100,10 @@ fn render_no_problem(is_measured: bool, cx: &App) -> Div {
             "Vicinity needs a few seconds before it can judge your connection.",
         )
     };
-    h_flex()
-        .items_start()
-        .gap_3()
-        .child(
-            Icon::new(health_icon(health))
-                .small()
-                .mt_0p5()
-                .text_color(health_color(health, cx)),
-        )
-        .child(
-            v_flex()
-                .gap_1()
-                .child(section(title))
-                .child(paragraph(explanation).text_color(cx.theme().muted_foreground)),
-        )
+    Alert::new("no-problem", explanation)
+        .icon(Icon::new(health_icon(health)).text_color(health_color(health, cx)))
+        .title(title)
+        .text_size(BODY)
 }
 
 pub(super) fn paragraph(text: impl Into<SharedString>) -> Div {

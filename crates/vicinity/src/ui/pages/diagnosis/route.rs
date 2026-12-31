@@ -1,4 +1,7 @@
 //! The way from this Mac to the Internet, as the stations of a railway line.
+//!
+//! The `Stepper` of GPUI Kit shows the progress of a task. It cannot show the
+//! state of each station and the lost requests on the line.
 
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement,
@@ -7,7 +10,7 @@ use gpui_kit::{
     component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex},
     div, point,
     prelude::FluentBuilder as _,
-    px,
+    px, transparent_black,
 };
 use vicinity_core::{
     diagnosis::{Diagnosis, Health, Measurements, Stage, StageReport, percent},
@@ -18,7 +21,6 @@ use super::DiagnosisPage;
 use crate::{
     assets::IconName,
     theme::{BODY, CAPTION, health_color, mark_colors, tabular},
-    ui::elements::tab_stop,
 };
 
 /// The height of the area with the line. The largest station fits into it.
@@ -225,7 +227,7 @@ fn render_mac(cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     column()
         .border_1()
-        .border_color(gpui_kit::transparent_black())
+        .border_color(transparent_black())
         .child(circle(
             IconName::Laptop,
             STATION,
@@ -265,7 +267,14 @@ fn render_station(
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
-    tab_stop(column().id(stage.name()).test_support(), cx)
+    let ring = theme.ring;
+    column()
+        .id(stage.name())
+        .test_support()
+        .tab_index(0)
+        .border_1()
+        .border_color(transparent_black())
+        .focus_visible(move |this| this.border_color(ring))
         .role(Role::Tab)
         .aria_label(label)
         .aria_selected(is_selected)

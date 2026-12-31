@@ -1,4 +1,7 @@
 //! The measurements of one part in the latest minutes.
+//!
+//! The charts of GPUI Kit place the values at equal distances. They cannot show
+//! lost requests, the usual range, or the time of a speed test.
 
 use gpui_kit::{
     App, Bounds, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,

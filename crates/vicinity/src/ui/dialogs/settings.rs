@@ -3,18 +3,18 @@
 use std::net::IpAddr;
 
 use gpui_kit::{
-    App, AppContext as _, Axis, Context, Div, Entity, Focusable as _, InteractiveElement as _,
+    App, AppContext as _, Axis, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
     TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+        Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::{DialogEntrance, DialogFooter},
+        form::Field,
         h_flex,
         input::{Input, InputEvent, InputState},
         radio::{Radio, RadioGroup},
         setting::{self, SettingField, SettingGroup, SettingItem, SettingPage, SettingsState},
-        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -25,7 +25,8 @@ use crate::{
     assets::IconName,
     model::Devices,
     settings::{Pace, Settings, Values, parse_targets},
-    theme::{BODY, CAPTION, tabular},
+    theme::{BODY, tabular},
+    ui::elements::field,
 };
 
 /// The size that shows a page of the settings without a scroll bar.
@@ -167,31 +168,23 @@ impl SettingsView {
         self.read_targets(cx);
     }
 
-    fn render_targets(&self, cx: &mut Context<Self>) -> Div {
+    fn render_targets(&self, cx: &mut Context<Self>) -> Field {
         let reset = Button::new("reset-targets")
             .outline()
             .label("Use the defaults")
             .on_click(cx.listener(|this, _, window, cx| this.reset_targets(window, cx)));
-        v_flex()
-            .gap_2()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("targets")
-                            .test_support()
-                            .flex_1()
-                            .child(Input::new(&self.targets).aria_label("Servers on the Internet")),
-                    )
-                    .when(self.has_own_targets(cx), |this| this.child(reset)),
-            )
-            .children(self.problem.as_ref().map(|problem| {
-                div()
-                    .text_size(CAPTION)
-                    .text_color(cx.theme().red)
-                    .child(format!("{problem}."))
-            }))
+        field(self.problem.as_deref()).child(
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .id("targets")
+                        .test_support()
+                        .flex_1()
+                        .child(Input::new(&self.targets).aria_label("Servers on the Internet")),
+                )
+                .when(self.has_own_targets(cx), |this| this.child(reset)),
+        )
     }
 
     fn general(&self) -> SettingPage {

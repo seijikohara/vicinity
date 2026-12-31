@@ -4,7 +4,8 @@ use gpui_kit::{
     App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
     TestSupportExt as _,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, button::Button, h_flex, spinner::Spinner, v_flex,
+        ActiveTheme as _, Sizable as _, alert::Alert, button::Button, h_flex, spinner::Spinner,
+        v_flex,
     },
     div,
 };
@@ -20,8 +21,8 @@ use crate::{
     assets::IconName,
     format,
     model::{AFTER_EFFECT, SpeedMeter, SpeedResult},
-    theme::{BODY, CAPTION},
-    ui::elements::{caption, quiet_icon, section},
+    theme::CAPTION,
+    ui::elements::{caption, failure, section},
 };
 
 /// The speed, in Mbit/s, of the example for the amount of the data.
@@ -45,7 +46,7 @@ pub(super) fn render(page: &DiagnosisPage, cx: &mut Context<DiagnosisPage>) -> D
         render_evidence(&values)
     });
     let result = result.map(|result| render_result(result, cx));
-    let error = speed.error().map(|error| render_error(error, cx));
+    let error = speed.error().map(|error| failure("speed-error", error));
     let button = if is_running {
         Button::new("speed-test")
             .label("Stop")
@@ -124,45 +125,19 @@ fn render_result(result: &SpeedResult, cx: &App) -> impl IntoElement + use<> {
         ))
 }
 
-fn render_error(error: &str, cx: &App) -> impl IntoElement + use<> {
-    let color = cx.theme().red;
-    h_flex()
-        .id("speed-error")
-        .test_support()
-        .items_start()
-        .gap_1p5()
-        .text_size(BODY)
-        .text_color(color)
-        .child(Icon::new(IconName::CircleAlert).small().mt_0p5())
-        .child(div().flex_1().min_w_0().child(format!("{error}.")))
-}
-
 /// Separates the effect of a test from a problem of the connection. `at` is the
 /// time of the latest measurement.
-pub(super) fn render_effect(
-    speed: &SpeedMeter,
-    at: Timestamp,
-    cx: &App,
-) -> Option<impl IntoElement + use<>> {
+pub(super) fn render_effect(speed: &SpeedMeter, at: Timestamp) -> Option<impl IntoElement + use<>> {
     speed.record().affects(at).then(|| {
-        h_flex()
-            .id("speed-effect")
-            .test_support()
-            .items_start()
-            .gap_1p5()
-            .text_size(CAPTION)
-            .child(quiet_icon(IconName::Activity, cx).xsmall().mt_0p5())
-            .child(
-                caption(
-                    format!(
-                        "The speed test makes all answers slower. The response times and the \
-                         findings describe your usual connection again {} minutes after the test.",
-                        AFTER_EFFECT.as_mins()
-                    ),
-                    cx,
-                )
-                .flex_1()
-                .min_w_0(),
-            )
+        let text = format!(
+            "The speed test makes all answers slower. The response times and the findings \
+             describe your usual connection again {} minutes after the test.",
+            AFTER_EFFECT.as_mins()
+        );
+        let alert = Alert::new("effect", text)
+            .small()
+            .icon(IconName::Activity)
+            .text_size(CAPTION);
+        div().id("speed-effect").test_support().child(alert)
     })
 }

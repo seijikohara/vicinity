@@ -106,7 +106,7 @@ impl DiagnosisPage {
                 .content(EmptyContent::new().child(retry("Start")))
                 .into_any_element()
         } else {
-            reading("Measuring your connection…", cx).into_any_element()
+            reading("Measuring your connection…").into_any_element()
         }
     }
 
@@ -183,7 +183,7 @@ impl DiagnosisPage {
                 v_flex()
                     .gap_2()
                     .child(self.render_headline(&snapshot.diagnosis, cx))
-                    .children(speed::render_effect(self.speed.read(cx), now, cx)),
+                    .children(speed::render_effect(self.speed.read(cx), now)),
             )
             .when(is_connected, |this| {
                 this.child(route::render(stations, selected, cx))

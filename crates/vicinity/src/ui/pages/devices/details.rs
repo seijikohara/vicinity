@@ -36,10 +36,10 @@ use crate::{
     format,
     model::{PortCheck, Presence},
     settings::Settings,
-    theme::{BODY, CAPTION, tabular},
+    theme::{BODY, tabular},
     ui::{
         dialogs,
-        elements::{caption, facts, quiet_icon, section},
+        elements::{caption, facts, failure, field, quiet_icon, section},
     },
 };
 
@@ -348,29 +348,16 @@ impl DevicesPage {
                 })
             });
         let is_own = selected == PortScope::Own;
-        v_flex()
-            .gap_2()
-            .child(menu)
-            .when(is_own, |this| {
-                this.child(
-                    div().id("own-ports").test_support().child(
-                        Input::new(&self.own_ports)
-                            .small()
-                            .disabled(is_running)
-                            .aria_label("Own ports"),
-                    ),
-                )
-            })
-            .children(
-                self.ports_problem
-                    .clone()
-                    .filter(|_| is_own)
-                    .map(|problem| {
-                        problem_text(&problem, cx)
-                            .id("ports-problem")
-                            .test_support()
-                    }),
+        v_flex().gap_2().child(menu).when(is_own, |this| {
+            let input = Input::new(&self.own_ports)
+                .small()
+                .disabled(is_running)
+                .aria_label("Own ports");
+            this.child(
+                field(self.ports_problem.as_deref())
+                    .child(div().id("own-ports").test_support().child(input)),
             )
+        })
     }
 
     /// Shows the progress and the result of a check.
@@ -413,7 +400,12 @@ impl DevicesPage {
                     ),
                 )
             })
-            .children(check.error.as_deref().map(|error| problem_text(error, cx)))
+            .children(
+                check
+                    .error
+                    .as_deref()
+                    .map(|error| failure("ports-error", error)),
+            )
             .when(!check.is_running() && !check.open.is_empty(), |this| {
                 this.child(self.render_identification(key, check, cx))
             })
@@ -612,17 +604,6 @@ fn render_reasons(device: &Device) -> Div {
         .child(facts([found_by].into_iter().chain(kind)))
 }
 
-/// Shows why an operation failed. `problem` has no full stop.
-fn problem_text(problem: &str, cx: &App) -> Div {
-    h_flex()
-        .items_start()
-        .gap_1p5()
-        .text_size(CAPTION)
-        .text_color(cx.theme().red)
-        .child(Icon::new(IconName::CircleAlert).xsmall().mt_0p5())
-        .child(div().flex_1().min_w_0().child(format!("{problem}.")))
-}
-
 fn render_progress(check: &PortCheck, cx: &App) -> Div {
     let (done, total) = (check.done, check.total());
     #[allow(clippy::cast_precision_loss, reason = "a device has 65,535 ports")]
@@ -695,6 +676,10 @@ fn describe_service(service: &Identification) -> Vec<String> {
     lines
 }
 
+/// Shows an open port and its service.
+///
+/// The `ListItem` of GPUI Kit reacts to the pointer, because the user selects
+/// it. A port has nothing to select.
 fn render_port(
     port: Port,
     service: Option<&Identification>,
