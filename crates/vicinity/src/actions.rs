@@ -1,7 +1,8 @@
 //! Commands, key bindings, and menus.
 
 use gpui_kit::{
-    Action, App, ClickEvent, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, actions,
+    Action, App, ClickEvent, KeyBinding, Menu, MenuItem, NoAction, OsAction, SystemMenuType,
+    Window, actions,
     base::actions::{SelectDown, SelectFirst, SelectLast, SelectUp},
     component::input,
 };
@@ -11,6 +12,10 @@ pub const WINDOW_CONTEXT: &str = "Vicinity";
 /// The key context of a table with rows that the user can select. GPUI Kit binds
 /// the arrow keys, Home, End, Page Up, and Page Down.
 const TABLE_CONTEXT: &str = "DataTable";
+/// The key context of the search field of a palette.
+const PALETTE_CONTEXT: &str = "Command > Input";
+/// The key context of a button that opens a menu.
+pub const MENU_BUTTON_CONTEXT: &str = "Popover";
 
 /// The website of the project.
 pub const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
@@ -111,6 +116,14 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-cmd-p", TogglePause, window),
         KeyBinding::new("shift-cmd-c", CopyReport, window),
         KeyBinding::new("shift-cmd-e", ExportDevices, window),
+    ]);
+
+    // GPUI Kit also performs the actions of the keys while the keys repeat. The
+    // palette and the window handle the keys, and ignore the repetitions.
+    cx.bind_keys([
+        KeyBinding::new("enter", NoAction, Some(PALETTE_CONTEXT)),
+        KeyBinding::new("enter", NoAction, Some(MENU_BUTTON_CONTEXT)),
+        KeyBinding::new("space", NoAction, Some(MENU_BUTTON_CONTEXT)),
     ]);
 
     let table = Some(TABLE_CONTEXT);

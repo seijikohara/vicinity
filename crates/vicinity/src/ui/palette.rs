@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Rems, Render,
-    SharedString, Styled as _, WeakEntity, Window,
+    Action, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Rems, Render, SharedString, Styled as _, WeakEntity, Window,
+    base::actions::Confirm,
     component::{
         ActiveTheme as _, Icon, IndexPath, Sizable as _, WindowExt as _,
         command::{Command, CommandGroup, CommandItem, CommandState},
@@ -193,6 +194,18 @@ impl Palette {
     }
 }
 
+/// Chooses the selected row. A command can open another palette, so a key that
+/// repeats must not choose a row there.
+fn choose(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.key != "enter" || event.keystroke.modifiers.modified() {
+        return;
+    }
+    cx.stop_propagation();
+    if !event.is_held {
+        window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
+    }
+}
+
 /// Returns how well a row matches the search. A lower number is better.
 fn rank(entry: &Entry, query: &str) -> Option<u8> {
     let label = entry.label.to_lowercase();
@@ -273,7 +286,7 @@ impl Render for Palette {
             });
             CommandGroup::new().label(label).items(items)
         });
-        groups
+        let command = groups
             .fold(Command::new(&self.state), Command::group)
             .large()
             .bordered(false)
@@ -297,7 +310,8 @@ impl Render for Palette {
             })
             .on_confirm(move |path, window, cx| {
                 let _ = this.update(cx, |this, cx| this.confirm(path, window, cx));
-            })
+            });
+        div().on_key_down(choose).child(command)
     }
 }
 

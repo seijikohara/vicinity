@@ -3,8 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, Pixels, TestAppContext, Window,
-    WindowAppearance, base::Root, point, px, size, test::TestWindowExt as _,
+    AnyWindowHandle, App, AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Pixels,
+    PlatformInput, TestAppContext, Window, WindowAppearance, base::Root, point, px, size,
+    test::TestWindowExt as _,
 };
 
 use super::{Page, Shell};
@@ -116,6 +117,36 @@ impl TestWindow {
             .unwrap();
         cx.run_until_parked();
         result
+    }
+
+    /// Moves the keyboard focus to a button with the Tab key.
+    pub fn focus(&self, cx: &mut TestAppContext, id: &'static str) {
+        const STOPS: usize = 40;
+        for _ in 0..STOPS {
+            self.update(cx, |window, cx| window.press("tab", cx));
+            if self.update(cx, |window, _| window.find(id).focused()) == Some(true) {
+                return;
+            }
+        }
+        panic!("the Tab key does not reach {id}");
+    }
+
+    /// Presses a key, and releases the key after it repeats a few times.
+    pub fn hold(&self, cx: &mut TestAppContext, key: &'static str) {
+        let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
+        for is_held in [false, true, true, true] {
+            let event = KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held,
+                prefer_character_input: false,
+            };
+            self.update(cx, |window, cx| {
+                window.dispatch_event(PlatformInput::KeyDown(event), cx);
+            });
+        }
+        self.update(cx, |window, cx| {
+            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+        });
     }
 
     pub fn calls(&self) -> Vec<String> {

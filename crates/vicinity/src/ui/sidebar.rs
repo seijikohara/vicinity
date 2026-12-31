@@ -227,6 +227,19 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_click_on_the_current_page_returns_the_focus(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Devices, DemoEngine::default());
+        test.update(cx, |window, cx| window.press("cmd-f", cx));
+        test.update(cx, |window, cx| {
+            window.within(row(Page::Devices)).click("sidebar-item", cx);
+        });
+        test.update(cx, |window, cx| window.press("down", cx));
+        test.update(cx, |window, _| {
+            assert_eq!(window.find(("device", 0_usize)).selected(), Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_command_keys_show_the_pages(cx: &mut TestAppContext) {
         let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
         for (key, page) in ["cmd-1", "cmd-2", "cmd-3", "cmd-4"]
