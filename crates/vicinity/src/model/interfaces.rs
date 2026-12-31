@@ -38,7 +38,7 @@ impl Interfaces {
         }
     }
 
-    /// Reads now and then again while the page stays visible.
+    /// Reads now and then again while the user sees the page.
     pub fn set_visible(&mut self, is_visible: bool, cx: &mut Context<Self>) {
         if is_visible == self.repetition.is_some() {
             return;

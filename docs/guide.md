@@ -393,7 +393,9 @@ The chart explains the advice:
 ## See the interfaces of your Mac
 
 The page **Interfaces** shows each network interface of your Mac: Wi-Fi, cables, VPNs, shared networks, and the loopback interface.
-Vicinity reads the values every 2 seconds while the page is visible, and sends nothing to the network.
+
+- **Interval:** Vicinity reads the values every 2 seconds, and sends nothing to the network.
+- **Hidden window:** Vicinity does not read the values while the window is minimized or completely behind other windows.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/interfaces-dark.png">

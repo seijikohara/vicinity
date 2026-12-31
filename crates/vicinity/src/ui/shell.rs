@@ -87,6 +87,9 @@ impl Shell {
             cx.observe(&connection, |_, _, cx| cx.notify()),
             cx.observe(&devices, |_, _, cx| cx.notify()),
             cx.observe(&wifi, |_, _, cx| cx.notify()),
+            cx.observe_window_visibility(window, |this, _, window, cx| {
+                this.update_interfaces(window, cx);
+            }),
             cx.subscribe_in(&devices, window, |_, _, event, window, cx| match event {
                 DevicesEvent::Done { title, message } => {
                     notices::done(title.clone(), message.clone(), window, cx);
@@ -140,14 +143,20 @@ impl Shell {
         self.page = page;
         self.wifi
             .update(cx, |wifi, cx| wifi.set_visible(page == Page::Wifi, cx));
-        self.interfaces.update(cx, |interfaces, cx| {
-            interfaces.set_visible(page == Page::Interfaces, cx);
-        });
+        self.update_interfaces(window, cx);
         if page == Page::Devices {
             self.devices.update(cx, Devices::visit);
         }
         self.page_focus(cx).focus(window, cx);
         cx.notify();
+    }
+
+    /// Reads the interfaces only while the user sees their page. A minimized or
+    /// covered window needs no values.
+    fn update_interfaces(&self, window: &Window, cx: &mut Context<Self>) {
+        let is_visible = self.page == Page::Interfaces && window.is_visible();
+        self.interfaces
+            .update(cx, |interfaces, cx| interfaces.set_visible(is_visible, cx));
     }
 
     #[cfg(test)]

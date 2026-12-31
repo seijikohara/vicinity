@@ -396,7 +396,7 @@ impl Render for InterfacesPage {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+    use gpui_kit::{TestAppContext, WindowVisibility, test::TestWindowExt as _};
     use vicinity_core::interfaces::InterfaceReading;
 
     use super::*;
@@ -442,6 +442,73 @@ mod tests {
         test.update(cx, |window, cx| window.press("cmd-1", cx));
         wait(cx, 20);
         assert_eq!(readings(&test), 2);
+    }
+
+    #[gpui_kit::test]
+    fn the_page_does_not_read_in_a_hidden_window(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        wait(cx, 2);
+        assert_eq!(readings(&test), 2);
+        cx.simulate_window_visibility_change(test.window, WindowVisibility::Hidden);
+        wait(cx, 60);
+        assert_eq!(readings(&test), 2);
+        // The first reading follows immediately.
+        cx.simulate_window_visibility_change(test.window, WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert_eq!(readings(&test), 3);
+        wait(cx, 2);
+        assert_eq!(readings(&test), 4);
+    }
+
+    #[gpui_kit::test]
+    fn a_visible_window_does_not_read_for_another_page(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        cx.simulate_window_visibility_change(test.window, WindowVisibility::Hidden);
+        test.update(cx, |window, cx| window.press("cmd-1", cx));
+        cx.simulate_window_visibility_change(test.window, WindowVisibility::Visible);
+        wait(cx, 20);
+        assert_eq!(readings(&test), 1);
+        // The page can also change while nobody sees the window.
+        cx.simulate_window_visibility_change(test.window, WindowVisibility::Hidden);
+        test.update(cx, |window, cx| window.press("cmd-4", cx));
+        wait(cx, 20);
+        assert_eq!(readings(&test), 1);
+        cx.simulate_window_visibility_change(test.window, WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert_eq!(readings(&test), 2);
+    }
+
+    #[gpui_kit::test]
+    fn the_speed_does_not_include_the_time_in_a_hidden_window(cx: &mut TestAppContext) {
+        /// Moves 1 GB between the second and the third reading, while the window
+        /// is hidden for one hour.
+        fn with_pause(start: Instant, round: u32) -> InterfaceReading {
+            let mut reading = demo::interface_reading(start, round);
+            if round > 1 {
+                reading.at += Duration::from_hours(1);
+                for details in &mut reading.interfaces {
+                    if let Some(traffic) = &mut details.traffic {
+                        traffic.received += 1_000_000_000;
+                    }
+                }
+            }
+            reading
+        }
+        let engine = DemoEngine {
+            interfaces: with_pause,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Interfaces, engine);
+        wait(cx, 2);
+        let speed = Some("9.2 Mbit/s");
+        assert_eq!(fact(&test, cx, "en0", "Received").note.as_deref(), speed);
+        cx.simulate_window_visibility_change(test.window, WindowVisibility::Hidden);
+        cx.simulate_window_visibility_change(test.window, WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert_eq!(readings(&test), 3);
+        assert_eq!(fact(&test, cx, "en0", "Received").note, None);
+        wait(cx, 2);
+        assert_eq!(fact(&test, cx, "en0", "Received").note.as_deref(), speed);
     }
 
     #[gpui_kit::test]
