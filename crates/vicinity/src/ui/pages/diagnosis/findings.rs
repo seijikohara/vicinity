@@ -83,7 +83,7 @@ fn render_no_problem(is_measured: bool, cx: &App) -> Div {
             "No problem found",
             "Vicinity measures each part between this Mac and the Internet: the radio signal, \
              the router, the name servers, your provider, and known servers on the Internet. \
-             The conclusions use the results of the latest minute.",
+             The conclusions use the results of the latest minutes.",
         )
     } else {
         (

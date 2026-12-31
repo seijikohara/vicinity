@@ -110,7 +110,7 @@ pub struct Path {
     pub stage: Stage,
     /// The address of the destination.
     pub address: IpAddr,
-    /// The results of the latest minute.
+    /// The results of the latest minutes.
     pub samples: Samples,
 }
 

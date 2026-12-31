@@ -38,7 +38,7 @@ pub fn report(
         format!("Time: {}", format::date_time(now)),
         format!("Connection: {connection}, VPN {vpn}"),
         String::new(),
-        "Measurements of the latest minute".to_owned(),
+        "Measurements of the latest minutes".to_owned(),
     ];
     for part in &diagnosis.stages {
         if part.health == Health::NotApplicable {
