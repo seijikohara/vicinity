@@ -15,6 +15,9 @@ use crate::{
 
 /// The most characters of a text from a device.
 const LONGEST_TEXT: usize = 200;
+/// The most characters of the title in the page. An escaped character is longer
+/// than its result, so the limit is far above the length of the shown text.
+const LONGEST_TITLE: usize = 4_096;
 /// The part of a page that can declare the encoding, as HTML defines.
 const ENCODING_SEARCH: usize = 1_024;
 const BAD_REQUEST: u16 = 400;
@@ -359,7 +362,9 @@ fn title(response: &Response) -> Option<String> {
     let start = lowercase.find("<title")?;
     let start = start + lowercase[start..].find('>')? + 1;
     let end = lowercase[start..].find("</title")?;
-    clean(&decode_entities(&page[start..start + end]))
+    let title = &page[start..start + end];
+    let end = title.char_indices().nth(LONGEST_TITLE);
+    clean(&decode_entities(&title[..end.map_or(title.len(), |(end, _)| end)]))
 }
 
 /// Converts a page to text. Old devices use other encodings than UTF-8.
@@ -394,7 +399,10 @@ fn decode_entities(text: &str) -> String {
     while let Some(start) = rest.find('&') {
         decoded.push_str(&rest[..start]);
         rest = &rest[start..];
-        let end = rest.find(';').filter(|end| *end <= LONGEST_NAME);
+        // A device can send thousands of ampersands. A search in the whole rest
+        // for each of them would block the thread for seconds.
+        let mut near = rest.bytes().take(LONGEST_NAME + 1);
+        let end = near.position(|byte| byte == b';');
         let character = end.and_then(|end| entity(&rest[1..end]));
         if let (Some(end), Some(character)) = (end, character) {
             decoded.push(character);
@@ -475,6 +483,8 @@ fn common_name(name: &X509Name<'_>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     fn product(port: u16, greeting: &[u8]) -> String {
@@ -577,6 +587,30 @@ mod tests {
             decode_entities("&;&x; &#xffffffff; &amp"),
             "&;&x; &#xffffffff; &amp"
         );
+    }
+
+    #[test]
+    fn limits_the_work_for_the_title_of_a_page() {
+        const LARGEST_PAGE: usize = 256 * 1024;
+        let ampersands = "&".repeat(LARGEST_PAGE);
+        let page = format!("HTTP/1.1 200 OK\r\n\r\n<title>{ampersands}</title>");
+        let start = Instant::now();
+        let title = read_answer(page.as_bytes()).web.unwrap().title.unwrap();
+        let time = start.elapsed();
+        assert_eq!(title.chars().count(), LONGEST_TEXT);
+        assert!(time < Duration::from_millis(50), "{time:?}");
+        // The text after the limit is not part of the title.
+        let spaces = " ".repeat(LONGEST_TITLE);
+        let page = format!("HTTP/1.1 200 OK\r\n\r\n<title>é{spaces}end</title>");
+        let title = read_answer(page.as_bytes()).web.unwrap().title;
+        assert_eq!(title.as_deref(), Some("é"));
+    }
+
+    #[test]
+    fn looks_for_the_end_of_an_entity_only_near_its_start() {
+        assert_eq!(decode_entities("&#x1F600;"), "\u{1f600}");
+        assert_eq!(decode_entities("&#000065;&#0000065;"), "A&#0000065;");
+        assert_eq!(decode_entities("&é&é日本語;&amp;"), "&é&é日本語;&");
     }
 
     #[test]
