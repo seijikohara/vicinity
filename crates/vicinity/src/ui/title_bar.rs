@@ -110,6 +110,8 @@ impl Shell {
                 let button = scan_button("Find the Wi-Fi networks nearby").loading(is_scanning);
                 vec![self.search_field(cx), button.into_any_element()]
             }
+            // The page reads the interfaces without a command.
+            Page::Interfaces => Vec::new(),
         }
     }
 

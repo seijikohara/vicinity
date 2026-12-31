@@ -181,6 +181,11 @@ const DOCUMENTED: &[Scene] = &[
         stage.press(FOURTH)
     }),
     Scene::new("wifi", Story::Good, |stage| stage.show(Page::Wifi)),
+    Scene::new("interfaces", Story::Interfaces, |stage| {
+        stage.show(Page::Interfaces)?;
+        // The speed needs two readings.
+        stage.press("cmd-r")
+    }),
 ];
 
 /// The keys that select the fourth device.
@@ -235,6 +240,21 @@ const OTHER: &[Scene] = &[
         stage.show(Page::Wifi)
     })
     .prepare(|engine| engine.radio.state = WifiState::Off),
+    Scene::new("other-interfaces-problem", Story::Interfaces, |stage| {
+        stage.show(Page::Interfaces)?;
+        stage.press("cmd-r cmd-r cmd-r cmd-r")
+    })
+    .tall()
+    .prepare(|engine| engine.interfaces = demo::problem_reading),
+    Scene::new("other-interfaces-small", Story::Interfaces, |stage| {
+        stage.show(Page::Interfaces)?;
+        stage.press("cmd-r")
+    })
+    .small(),
+    Scene::new("other-interfaces-failed", Story::Good, |stage| {
+        stage.show(Page::Interfaces)
+    })
+    .prepare(|engine| engine.fails = true),
     Scene::new("other-settings", Story::Good, |stage| stage.press("cmd-,")),
     Scene::new("other-settings-small", Story::Good, |stage| {
         stage.press("cmd-,")

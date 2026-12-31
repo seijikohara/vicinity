@@ -8,6 +8,7 @@ use futures_channel::{mpsc::UnboundedReceiver, oneshot};
 use vicinity_core::{
     MacAddress,
     channel::Band,
+    interfaces::InterfaceReading,
     inventory::NetworkId,
     network::{Interface, NetworkConfiguration, ScanRange},
     ports::{COMMON_PORTS, Port},
@@ -49,6 +50,13 @@ pub trait Engine: Send + Sync + 'static {
     ///
     /// Returns an error if macOS does not return the configuration.
     fn configuration(&self) -> Result<NetworkConfiguration, Error>;
+
+    /// Returns all interfaces of this Mac with their counters.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if macOS does not return the interfaces.
+    fn interfaces(&self) -> Result<InterfaceReading, Error>;
 
     /// Identifies the network of an interface without a scan.
     fn network(&self, interface: &Interface) -> Option<NetworkId>;
@@ -170,6 +178,10 @@ impl Engine for SystemEngine {
 
     fn configuration(&self) -> Result<NetworkConfiguration, Error> {
         configuration()
+    }
+
+    fn interfaces(&self) -> Result<InterfaceReading, Error> {
+        vicinity_macos::interfaces()
     }
 
     fn network(&self, interface: &Interface) -> Option<NetworkId> {

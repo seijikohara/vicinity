@@ -90,6 +90,27 @@ pub fn digits(number: usize) -> String {
     text
 }
 
+/// Returns an amount of data with the decimal units of macOS, such as "4.3 GB".
+pub fn bytes(number: u64) -> String {
+    const UNITS: [&str; 5] = ["kB", "MB", "GB", "TB", "PB"];
+    const STEP: f64 = 1_000.;
+    /// One decimal place shows each larger number as 1,000.0.
+    const ALMOST_STEP: f64 = 999.95;
+    if number < 1_000 {
+        return count(number as usize, "byte");
+    }
+    let mut value = number as f64 / STEP;
+    let mut units = UNITS.into_iter();
+    let mut unit = units.next().unwrap_or_default();
+    while value >= ALMOST_STEP
+        && let Some(larger) = units.next()
+    {
+        value /= STEP;
+        unit = larger;
+    }
+    format!("{value:.1} {unit}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +160,18 @@ mod tests {
         assert_eq!(count(12_345, "address"), "12,345 addresses");
         assert_eq!(count(3, "day"), "3 days");
         assert_eq!(count(2, "reply"), "2 replies");
+    }
+
+    #[test]
+    fn data_has_a_suitable_unit() {
+        assert_eq!(bytes(0), "0 bytes");
+        assert_eq!(bytes(1), "1 byte");
+        assert_eq!(bytes(999), "999 bytes");
+        assert_eq!(bytes(1_500), "1.5 kB");
+        assert_eq!(bytes(999_949), "999.9 kB");
+        assert_eq!(bytes(999_960), "1.0 MB");
+        assert_eq!(bytes(7 << 32), "30.1 GB");
+        assert_eq!(bytes(u64::MAX), "18446.7 PB");
     }
 
     #[test]

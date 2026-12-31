@@ -44,6 +44,8 @@ actions!(
         ShowDevices,
         /// Shows the page with the Wi-Fi networks nearby.
         ShowWifi,
+        /// Shows the page with the network interfaces of this Mac.
+        ShowInterfaces,
         /// Shows or hides the sidebar.
         ToggleSidebar,
         /// Makes the text larger.
@@ -52,8 +54,8 @@ actions!(
         SmallerText,
         /// Selects the original size of the text.
         ResetTextSize,
-        /// Scans the devices or the Wi-Fi networks, or starts the measurements
-        /// from the beginning.
+        /// Scans the devices or the Wi-Fi networks, reads the interfaces, or starts
+        /// the measurements from the beginning.
         Refresh,
         /// Ends the scan of the devices.
         StopScan,
@@ -102,6 +104,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-1", ShowDiagnosis, window),
         KeyBinding::new("cmd-2", ShowDevices, window),
         KeyBinding::new("cmd-3", ShowWifi, window),
+        KeyBinding::new("cmd-4", ShowInterfaces, window),
         KeyBinding::new("alt-cmd-s", ToggleSidebar, window),
         KeyBinding::new("cmd-=", LargerText, window),
         // The key that types a plus sign needs Shift on most keyboards.
@@ -186,6 +189,7 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("Diagnosis", ShowDiagnosis),
                 MenuItem::action("Devices", ShowDevices),
                 MenuItem::action("Wi-Fi", ShowWifi),
+                MenuItem::action("Interfaces", ShowInterfaces),
                 MenuItem::separator(),
                 MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
                 MenuItem::separator(),
