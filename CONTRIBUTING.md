@@ -78,10 +78,11 @@ flowchart TD
 | `crates/vicinity_core/src/conflict.rs` | Finds two devices with the same address |
 | `crates/vicinity_core/src/channel_analysis.rs` | Calculates the use of the Wi-Fi channels, and recommends one channel |
 | `crates/vicinity_core/src/channel.rs` | Lists the channels and the rules of the countries |
-| `crates/vicinity_core/src/protocol` | Reads and writes DNS, HTTP, ICMP, mDNS, NetBIOS, SSDP, and wake messages |
+| `crates/vicinity_core/src/protocol` | Reads and writes DNS, HTTP, ICMP, mDNS, NetBIOS, SSDP, wake, and WS-Discovery messages |
 | `crates/vicinity_macos/src/monitor.rs` | Runs the measurements of the connection |
 | `crates/vicinity_macos/src/speed.rs` | Runs the speed test of macOS, and ends the test on demand |
 | `crates/vicinity_macos/src/scan.rs` | Runs a scan of the local network |
+| `crates/vicinity_macos/src/scan/ws_discovery.rs` | Finds Windows computers, printers, and scanners during a scan |
 | `crates/vicinity_macos/src/wifi.rs` | Reads the Wi-Fi connection and the networks nearby |
 | `crates/vicinity/src/engine.rs` | Separates the app from the network, so that the tests can replace the network |
 | `crates/vicinity/src/model` | Holds the state of the pages, and writes the records |
@@ -101,7 +102,7 @@ flowchart TD
 - **No network in the core:** `vicinity_core` receives measurements and bytes as values, so the tests of the crate need no network.
 - **No contact with other devices in a test:** The tests send messages only to the test Mac. Mark a test that needs a real network with `#[ignore]`.
 - **IPv4 addresses in a scan:** Never contact an IPv4 address outside the selected range.
-- **IPv6 addresses in a scan:** Contact only two groups: devices that answered the request to all devices, and devices without an IPv4 address in the address table of macOS.
+- **IPv6 addresses in a scan:** Contact only two groups: devices that answered a request to all devices, and devices without an IPv4 address in the address table of macOS.
 - **Number of messages in a scan:** Keep the limits for the number of messages.
 - **The current network only:** The measurements can be paused while the network changes. Compare the network again directly before an operation sends messages.
 - **No address in the report:** The user can publish the copied report. `diagnose_without_addresses` in `diagnosis.rs` creates the texts of the report.
