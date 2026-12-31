@@ -45,6 +45,7 @@ These modules contain the most important decisions:
 | --- | --- |
 | `vicinity_core/src/diagnosis.rs` | Converts the measurements to findings. It contains the limits and the texts. |
 | `vicinity_core/src/statistics.rs` | Calculates the median, the jitter, and the loss |
+| `vicinity_core/src/speed.rs` | Reads and explains the result of a speed test |
 | `vicinity_core/src/route.rs` | Finds the first device of the provider |
 | `vicinity_core/src/classification.rs` | Estimates the kind of a device and lists the reasons |
 | `vicinity_core/src/inventory.rs` | Merges a scan with the known devices, and finds new and absent devices |
@@ -53,6 +54,7 @@ These modules contain the most important decisions:
 | `vicinity_core/src/channel.rs` | Lists the channels and the rules of the countries |
 | `vicinity_core/src/protocol` | Reads and writes DNS, HTTP, ICMP, mDNS, NetBIOS, SSDP, and wake messages |
 | `vicinity_macos/src/monitor.rs` | Runs the measurements of the connection |
+| `vicinity_macos/src/speed.rs` | Runs the speed test of macOS and ends it on demand |
 | `vicinity_macos/src/scan.rs` | Runs a scan of the local network |
 | `vicinity_macos/src/wifi.rs` | Reads the Wi-Fi connection and the networks nearby |
 | `vicinity/src/engine.rs` | Separates the app from the network, so the tests can replace the network |

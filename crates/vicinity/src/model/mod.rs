@@ -4,6 +4,7 @@ mod connection;
 mod devices;
 mod history;
 mod report;
+mod speed;
 mod storage;
 mod wifi;
 
@@ -11,5 +12,6 @@ pub use connection::Connection;
 pub use devices::{DeviceEntry, Devices, DevicesEvent, PortCheck, Presence, Scan, csv};
 pub use history::{History, Point, SPAN, Series};
 pub use report::report;
+pub use speed::{SpeedMeter, SpeedRecord, SpeedResult};
 pub use storage::Storage;
 pub use wifi::Wifi;

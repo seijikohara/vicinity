@@ -41,6 +41,11 @@ pub enum Error {
     /// macOS did not return the networks nearby.
     #[error("The search for Wi-Fi networks failed ({0}). Wait for a few seconds, and try again")]
     WifiScan(String),
+    /// The speed test returned no result.
+    #[error(
+        "The speed test failed: {0}. Make sure that this Mac reaches the Internet, and try again"
+    )]
+    SpeedTest(String),
     /// The user canceled the operation.
     #[error("The operation was canceled")]
     Canceled,

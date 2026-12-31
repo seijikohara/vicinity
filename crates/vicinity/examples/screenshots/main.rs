@@ -31,6 +31,7 @@ use image::{
     DynamicImage, RgbaImage,
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
+use jiff::SignedDuration;
 use vicinity::{
     actions::{self, About},
     assets::Assets,
@@ -44,6 +45,8 @@ use vicinity_macos::{location::LocationAccess, wifi::WifiState};
 use crate::demo::{DemoEngine, Story};
 
 const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
+/// Shows the entire page of the diagnosis.
+const TALL_WINDOW: Size<Pixels> = size(px(1_280.), px(1_260.));
 const SMALL_WINDOW: Size<Pixels> = size(px(960.), px(600.));
 
 /// Changes the window before the picture.
@@ -86,6 +89,11 @@ impl Scene {
         self.size = SMALL_WINDOW;
         self
     }
+
+    const fn tall(mut self) -> Self {
+        self.size = TALL_WINDOW;
+        self
+    }
 }
 
 /// An open window.
@@ -110,6 +118,16 @@ impl Stage<'_> {
             })?;
         }
         Ok(())
+    }
+
+    /// Starts a speed test 40 seconds ago. The demo ends the test at once, or
+    /// never.
+    fn test_speed(&mut self) -> Result<()> {
+        let speed = self
+            .shell
+            .read_with(self.cx, |shell, _| shell.speed().clone());
+        let start = demo::now() - SignedDuration::from_secs(40);
+        self.update(|_, cx| speed.update(cx, |speed, cx| speed.start(start, cx)))
     }
 
     /// Moves the pointer to a position of the window.
@@ -230,6 +248,21 @@ const OTHER: &[Scene] = &[
         stage.click(300., 680.)?;
         stage.point_at(700., 420.)
     }),
+    Scene::new("other-speed", Story::Good, |_| Ok(())).tall(),
+    Scene::new("other-speed-result", Story::Good, |stage| {
+        stage.test_speed()
+    })
+    .tall(),
+    Scene::new("other-speed-running", Story::WeakSignal, |stage| {
+        stage.test_speed()
+    })
+    .tall()
+    .prepare(|engine| engine.speed = None),
+    Scene::new("other-speed-failed", Story::Good, |stage| {
+        stage.test_speed()
+    })
+    .tall()
+    .prepare(|engine| engine.fails = true),
     Scene::new("other-weak", Story::WeakSignal, |_| Ok(())).small(),
     Scene::new("other-down", Story::RouterDown, |_| Ok(())),
     Scene::new("other-denied", Story::Denied, |_| Ok(())),

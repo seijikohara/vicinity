@@ -4,17 +4,18 @@
 
 use std::{any::Any, net::IpAddr};
 
-use futures_channel::mpsc::UnboundedReceiver;
+use futures_channel::{mpsc::UnboundedReceiver, oneshot};
 use vicinity_core::{
     MacAddress,
     channel::Band,
     inventory::NetworkId,
     network::{Interface, NetworkConfiguration, ScanRange},
     ports::{COMMON_PORTS, Port},
+    speed::Speed,
     wifi::WifiNetwork,
 };
 use vicinity_macos::{
-    Control, Error, PortEvent, ScanPace, ScanProgress, ScanResult,
+    Control, Error, PortEvent, ScanPace, ScanProgress, ScanResult, SpeedTest,
     configuration::configuration,
     local_network,
     location::{LocationAccess, LocationPermission},
@@ -24,8 +25,8 @@ use vicinity_macos::{
 
 /// The functions of macOS that the pages need.
 ///
-/// All functions except [`Engine::location`] can block, so call them on another
-/// thread.
+/// All functions except [`Engine::location`] and [`Engine::test_speed`] can
+/// block, so call them on another thread.
 pub trait Engine: Send + Sync + 'static {
     /// Starts the measurements of the connection.
     ///
@@ -33,6 +34,14 @@ pub trait Engine: Send + Sync + 'static {
     ///
     /// Returns an error if macOS does not report changes of the network.
     fn measure(&self, options: MonitorOptions) -> Result<Measuring, Error>;
+
+    /// Starts a test of the speed, which transfers much data. Call the function
+    /// only after a request of the user.
+    ///
+    /// # Errors
+    ///
+    /// See [`SpeedTest::start`].
+    fn test_speed(&self) -> Result<SpeedTesting, Error>;
 
     /// Returns how this Mac is connected.
     ///
@@ -101,6 +110,13 @@ pub struct Measuring {
     pub monitor: Box<dyn Any + Send>,
 }
 
+/// The running test of the speed.
+pub struct SpeedTesting {
+    pub result: oneshot::Receiver<Result<Speed, Error>>,
+    /// The test ends when this value is dropped.
+    pub test: Box<dyn Any + Send>,
+}
+
 /// The addresses to scan.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScanRequest {
@@ -141,6 +157,14 @@ impl Engine for SystemEngine {
         Ok(Measuring {
             snapshots,
             monitor: Box::new(monitor),
+        })
+    }
+
+    fn test_speed(&self) -> Result<SpeedTesting, Error> {
+        let (test, result) = SpeedTest::start()?;
+        Ok(SpeedTesting {
+            result,
+            test: Box::new(test),
         })
     }
 

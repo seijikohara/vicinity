@@ -106,6 +106,38 @@ The table **Measured servers** lists every server that Vicinity measures:
 If a part has several servers, the route shows the best one.
 One silent server thus does not cause a false alarm.
 
+### Measure the speed
+
+The section **Speed** measures how much data your connection transfers.
+Vicinity never starts the test by itself.
+
+> [!IMPORTANT]
+> The test connects to servers of Apple, and it transfers a large amount of data.
+> At 100 Mbit/s, it uses up to 375 MB in each direction. A faster connection uses more.
+> Do not run the test on a connection with a data limit, such as a personal hotspot.
+
+1. Read the notice in the section **Speed**.
+2. Click **Measure the speed**. The test needs up to 30 seconds.
+3. Read the result:
+
+| Value | Meaning |
+| --- | --- |
+| **Download** | The speed from the Internet to your Mac |
+| **Upload** | The speed from your Mac to the Internet |
+| **Responsiveness** | The number of answers per minute (RPM) while the connection is busy. A low value disturbs calls and games. |
+| **Idle latency** | The time until an answer without other traffic |
+| **Under load** | The time until an answer while the connection is busy |
+
+The text next to the values explains the result. It also names a part of the connection that limits the speed.
+
+To stop the test, click **Stop**. The test also ends if you close the window or change the network.
+
+The test makes all answers slower, so the route and the findings can show a problem during the test.
+The chart marks the time of the test in gray.
+One minute after the test, the values describe your usual connection again.
+
+Vicinity uses the command `networkQuality` of macOS for the test.
+
 ### Pause, restart, and share the measurements
 
 | Goal | Action |
@@ -118,7 +150,7 @@ Vicinity also restarts the measurements after your Mac sleeps or changes the net
 The charts keep the earlier results after a pause, but not after a change of the network.
 
 You can send the report to your provider or publish it.
-It contains the measurements, the findings, and the version of Vicinity.
+It contains the measurements, the findings, the result of the speed test, and the version of Vicinity.
 It contains neither the name of your Wi-Fi network nor an address.
 The report writes **Server 1** instead of the address of a name server.
 
@@ -305,6 +337,12 @@ Vicinity measures the IPv6 servers only if your network offers IPv6.
 - **Pause** stops all these requests.
 - The setting **Look for a sign-in page** stops only the requests to `captive.apple.com`.
 
+### During a speed test
+
+After you click **Measure the speed**, macOS connects to servers of Apple.
+It downloads and uploads as much data as your connection permits for up to 30 seconds.
+Apple sees the address of your connection. **Pause** does not stop the test, but **Stop** does.
+
 ### During a scan
 
 A scan contacts only the addresses of your own network.
@@ -350,6 +388,7 @@ The history contains at most 1,000 events for each network.
 | **macOS does not let Vicinity reach the devices on your network** | [Turn on the permission](#change-the-permissions) for the local network. If it is on, turn it off and on again. |
 | **This Mac is not connected to a network** | Turn on Wi-Fi, or connect a cable. |
 | **The measurements did not start** | Read the reason below the message, and click **Try again**. |
+| **The speed test failed** | Read the reason below the message. Make sure that your Mac reaches the Internet, and try again. |
 | The part **Provider** has no result | Some providers do not answer such requests. The other parts still work. |
 | A scan does not find a device | Wake the device, and scan again. Some devices ignore all requests. A guest network can also hide devices from each other. |
 | A device is in the list, but it is off | macOS keeps its address for up to 20 minutes. Scan again later. |

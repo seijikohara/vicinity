@@ -9,7 +9,9 @@
 //! 4. [`scan()`] finds the devices of a range, and [`Control`] cancels it. Pass the
 //!    result to `vicinity_core::inventory::Inventory::update`.
 //! 5. [`check_ports`] and [`wake()`] contact one device that the user selected.
-//! 6. [`wifi::state`] and [`wifi::scan`] read the radio. On the main thread,
+//! 6. [`SpeedTest::start`] measures the speed with servers of Apple. Drop the test
+//!    to stop.
+//! 7. [`wifi::state`] and [`wifi::scan`] read the radio. On the main thread,
 //!    [`location::LocationPermission`] requests the permission for the names.
 //!
 //! [`show_earlier_instance`], [`WindowFrame`], [`read_text`], and [`write_text`]
@@ -37,6 +39,7 @@ mod neighbors;
 mod ports;
 mod scan;
 mod socket;
+mod speed;
 #[cfg(test)]
 mod testing;
 mod wake;
@@ -51,5 +54,6 @@ pub use instance::show_earlier_instance;
 pub use neighbors::neighbors;
 pub use ports::{PortEvent, check_ports};
 pub use scan::{ScanPace, ScanProgress, ScanResult, scan, scan_at};
+pub use speed::{LONGEST_TEST, SpeedTest};
 pub use wake::wake;
 pub use window_frame::WindowFrame;

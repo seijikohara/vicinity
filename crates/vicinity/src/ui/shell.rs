@@ -25,7 +25,7 @@ use crate::{
         Zoom,
     },
     engine::Engine,
-    model::{Connection, Devices, DevicesEvent, Storage, Wifi, report},
+    model::{Connection, Devices, DevicesEvent, SpeedMeter, Storage, Wifi, report},
     settings::{Settings, Values},
     theme,
 };
@@ -49,6 +49,7 @@ pub struct Shell {
     pub(super) connection: Entity<Connection>,
     pub(super) devices: Entity<Devices>,
     pub(super) wifi: Entity<Wifi>,
+    speed: Entity<SpeedMeter>,
     diagnosis_page: Entity<DiagnosisPage>,
     devices_page: Entity<DevicesPage>,
     wifi_page: Entity<WifiPage>,
@@ -71,6 +72,7 @@ impl Shell {
     ) -> Self {
         let connection = cx.new(|cx| Connection::new(engine.clone(), cx));
         let devices = cx.new(|cx| Devices::new(engine.clone(), storage, connection.clone(), cx));
+        let speed = cx.new(|cx| SpeedMeter::new(engine.clone(), connection.clone(), cx));
         let wifi = cx.new(|cx| Wifi::new(engine, connection.clone(), cx));
         connection.update(cx, Connection::start);
         let subscriptions = vec![
@@ -95,12 +97,13 @@ impl Shell {
         Self {
             focus,
             page: Page::default(),
-            diagnosis_page: cx.new(|cx| DiagnosisPage::new(connection.clone(), cx)),
+            diagnosis_page: cx.new(|cx| DiagnosisPage::new(connection.clone(), speed.clone(), cx)),
             devices_page: cx.new(|cx| DevicesPage::new(devices.clone(), window, cx)),
             wifi_page: cx.new(|cx| WifiPage::new(wifi.clone(), window, cx)),
             connection,
             devices,
             wifi,
+            speed,
             _subscriptions: subscriptions,
         }
     }
@@ -112,6 +115,10 @@ impl Shell {
 
     pub fn devices(&self) -> &Entity<Devices> {
         &self.devices
+    }
+
+    pub fn speed(&self) -> &Entity<SpeedMeter> {
+        &self.speed
     }
 
     pub fn wifi(&self) -> &Entity<Wifi> {
@@ -189,10 +196,13 @@ impl Shell {
     }
 
     fn copy_report(&mut self, _: &CopyReport, window: &mut Window, cx: &mut Context<Self>) {
-        let snapshot = self.connection.read(cx).snapshot();
-        let Some(text) = snapshot.map(|snapshot| report(snapshot, Timestamp::now())) else {
+        let connection = self.connection.read(cx);
+        let Some(snapshot) = connection.snapshot() else {
             return;
         };
+        let now = Timestamp::now();
+        let at = connection.latest().unwrap_or(now);
+        let text = report(snapshot, self.speed.read(cx).record(), (at, now));
         copy(
             text,
             "Copied the report",

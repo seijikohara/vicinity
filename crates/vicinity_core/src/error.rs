@@ -26,4 +26,15 @@ pub enum Error {
     /// Another device sent something that does not follow the protocol.
     #[error("A device sent an answer that Vicinity does not understand ({0})")]
     Malformed(&'static str),
+    /// The speed test of macOS ended with an error.
+    #[error("the test reported the error {domain} {code}")]
+    SpeedTest {
+        /// The part of macOS that failed.
+        domain: String,
+        /// The number of the error.
+        code: String,
+    },
+    /// The speed test of macOS returned no speed.
+    #[error("the test returned no speed")]
+    NoSpeed,
 }

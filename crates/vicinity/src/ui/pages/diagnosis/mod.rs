@@ -3,6 +3,7 @@
 mod chart;
 mod findings;
 mod route;
+mod speed;
 
 use std::collections::HashMap;
 
@@ -30,7 +31,7 @@ use crate::{
     actions::{Refresh, dispatch},
     assets::IconName,
     format,
-    model::Connection,
+    model::{Connection, SpeedMeter},
     theme::{HEADLINE, health_color},
     ui::elements::{Placeholder, banner, caption, reading},
 };
@@ -39,13 +40,14 @@ use crate::{
 pub struct DiagnosisPage {
     focus: FocusHandle,
     model: Entity<Connection>,
+    speed: Entity<SpeedMeter>,
     /// The part in the chart.
     selected: Stage,
     is_chart_pointed_at: bool,
     /// The conclusions that the user opened or closed, by their titles.
     open_findings: HashMap<String, bool>,
     shows_servers: bool,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Focusable for DiagnosisPage {
@@ -55,11 +57,19 @@ impl Focusable for DiagnosisPage {
 }
 
 impl DiagnosisPage {
-    pub fn new(model: Entity<Connection>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        model: Entity<Connection>,
+        speed: Entity<SpeedMeter>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             focus: cx.focus_handle(),
-            _subscription: cx.observe(&model, |_, _, cx| cx.notify()),
+            _subscriptions: [
+                cx.observe(&model, |_, _, cx| cx.notify()),
+                cx.observe(&speed, |_, _, cx| cx.notify()),
+            ],
             model,
+            speed,
             selected: Stage::Internet,
             is_chart_pointed_at: false,
             open_findings: HashMap::new(),
@@ -161,21 +171,29 @@ impl DiagnosisPage {
             let series = model.history().series(selected).cloned();
             (series, model.latest().unwrap_or_else(Timestamp::now))
         };
+        let periods = self.speed.read(cx).record().periods(now);
         v_flex()
             .gap_6()
             .p_6()
-            .child(self.render_headline(&snapshot.diagnosis, cx))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(self.render_headline(&snapshot.diagnosis, cx))
+                    .children(speed::render_effect(self.speed.read(cx), now, cx)),
+            )
             .when(is_connected, |this| {
                 this.child(route::render(stations, selected, cx))
                     .child(chart::render(
                         selected,
                         chart.as_ref(),
+                        &periods,
                         now,
                         self.is_chart_pointed_at,
                         cx,
                     ))
             })
             .child(findings::render(self, &snapshot.diagnosis, cx))
+            .children(is_connected.then(|| speed::render(self, cx)))
             .children(findings::render_servers(self, &snapshot.measurements, cx))
     }
 }
@@ -278,6 +296,121 @@ mod tests {
         let text = cx.read_from_clipboard().unwrap().text().unwrap();
         assert!(text.contains("- Provider: "));
         assert!(!text.contains("Hinoki"));
+    }
+
+    fn speed<R>(
+        test: &TestWindow,
+        cx: &mut TestAppContext,
+        read: impl FnOnce(&SpeedMeter) -> R,
+    ) -> R {
+        cx.update(|cx| read(test.shell.read(cx).speed().read(cx)))
+    }
+
+    fn count(test: &TestWindow, call: &str) -> usize {
+        test.calls().iter().filter(|other| *other == call).count()
+    }
+
+    const START: &str = "test the speed";
+    const END: &str = "end of the speed test";
+
+    /// Opens the page with a test that does not end by itself.
+    fn open_with_long_test(cx: &mut TestAppContext) -> TestWindow {
+        let engine = DemoEngine {
+            speed: None,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Diagnosis, engine);
+        test.measure(cx, Story::Good);
+        assert_eq!(count(&test, START), 0);
+        test.update(cx, |window, cx| window.click("speed-test", cx));
+        assert_eq!((count(&test, START), count(&test, END)), (1, 0));
+        test
+    }
+
+    #[gpui_kit::test]
+    fn a_speed_test_runs_only_after_a_click(cx: &mut TestAppContext) {
+        let test = open(cx, Story::Good);
+        assert_eq!(count(&test, START), 0);
+        test.update(cx, |window, _| {
+            assert!(window.try_find("speed-explanation").is_some());
+            assert!(window.try_find("speed-effect").is_none());
+        });
+        test.update(cx, |window, cx| window.click("speed-test", cx));
+        assert_eq!((count(&test, START), count(&test, END)), (1, 1));
+        let explanation = speed(&test, cx, |speed| {
+            speed.record().result.clone().unwrap().explanation
+        });
+        assert!(explanation.contains("4K"), "{explanation}");
+        test.measure(cx, Story::Good);
+        test.update(cx, |window, _| {
+            assert!(window.try_find("speed-result").is_some());
+            // The results of the latest minute contain the test.
+            assert!(window.try_find("speed-effect").is_some());
+        });
+        test.update(cx, |window, cx| window.click("copy-report", cx));
+        let text = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert!(text.contains("- Download: 287 Mbit/s"), "{text}");
+    }
+
+    #[gpui_kit::test]
+    fn the_user_stops_a_speed_test(cx: &mut TestAppContext) {
+        let test = open_with_long_test(cx);
+        assert!(speed(&test, cx, SpeedMeter::is_running));
+        test.measure(cx, Story::Good);
+        test.update(cx, |window, _| {
+            assert!(window.try_find("speed-effect").is_some());
+        });
+        test.update(cx, |window, cx| window.click("speed-test", cx));
+        assert_eq!((count(&test, START), count(&test, END)), (1, 1));
+        assert!(speed(&test, cx, |speed| {
+            !speed.is_running() && speed.record().result.is_none() && speed.error().is_none()
+        }));
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_window_ends_the_speed_test(cx: &mut TestAppContext) {
+        let test = open_with_long_test(cx);
+        let calls = test.calls.clone();
+        test.update(cx, |window, cx| window.press("cmd-w", cx));
+        drop(test);
+        cx.update(|_| {});
+        assert_eq!(calls.lock().unwrap().last().unwrap(), END);
+    }
+
+    #[gpui_kit::test]
+    fn the_end_of_the_app_ends_the_speed_test(cx: &mut TestAppContext) {
+        let test = open_with_long_test(cx);
+        cx.quit();
+        assert_eq!(count(&test, END), 1);
+    }
+
+    #[gpui_kit::test]
+    fn another_network_ends_the_speed_test(cx: &mut TestAppContext) {
+        let test = open_with_long_test(cx);
+        test.measure(cx, Story::Office);
+        assert_eq!(count(&test, END), 1);
+        assert!(speed(&test, cx, |speed| speed
+            .error()
+            .unwrap()
+            .contains("changed")));
+        test.update(cx, |window, _| {
+            assert!(window.try_find("speed-effect").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_speed_test_shows_the_reason(cx: &mut TestAppContext) {
+        let engine = DemoEngine {
+            fails: true,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Diagnosis, engine);
+        test.measure(cx, Story::Good);
+        test.update(cx, |window, cx| window.click("speed-test", cx));
+        test.update(cx, |window, _| {
+            assert!(window.try_find("speed-error").is_some());
+            assert!(window.try_find("speed-result").is_none());
+        });
     }
 
     #[gpui_kit::test]

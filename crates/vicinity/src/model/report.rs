@@ -9,11 +9,17 @@ use vicinity_core::{
 };
 use vicinity_macos::monitor::Snapshot;
 
+use super::SpeedRecord;
 use crate::{BUILD, VERSION, format};
 
 /// Describes the connection. The text contains neither the name of the Wi-Fi
-/// network nor an address, so the user can publish it.
-pub fn report(snapshot: &Snapshot, now: Timestamp) -> String {
+/// network nor an address, so the user can publish it. The times are the time of
+/// the snapshot and the current time.
+pub fn report(
+    snapshot: &Snapshot,
+    speed: &SpeedRecord,
+    (at, now): (Timestamp, Timestamp),
+) -> String {
     let diagnosis = diagnose_without_addresses(&snapshot.measurements);
     let configuration = &snapshot.configuration;
     let connection = match configuration.local().map(|interface| interface.kind) {
@@ -59,6 +65,15 @@ pub fn report(snapshot: &Snapshot, now: Timestamp) -> String {
         }
         lines.push(line);
     }
+    if speed.affects(at) {
+        lines.push("- A speed test made the answers slower during the measurements".to_owned());
+    }
+    if let Some(result) = &speed.result {
+        lines.push(String::new());
+        lines.push(format!("Speed test of {}", format::date_time(result.at)));
+        let values = result.speed.values().into_iter();
+        lines.extend(values.map(|(name, value)| format!("- {name}: {value}")));
+    }
     lines.push(String::new());
     lines.push("Findings".to_owned());
     if diagnosis.findings.is_empty() {
@@ -94,7 +109,11 @@ mod tests {
     #[test]
     fn a_report_has_the_numbers_but_no_names() {
         let snapshot = demo::problem_snapshot();
-        let text = report(&snapshot, demo::now());
+        let text = report(
+            &snapshot,
+            &SpeedRecord::default(),
+            (demo::now(), demo::now()),
+        );
         assert!(text.starts_with(&snapshot.diagnosis.headline));
         assert!(text.contains("- Router: "));
         assert!(text.contains(" lost ("));
@@ -138,7 +157,12 @@ mod tests {
             let mut snapshot = demo::snapshot();
             change(&mut snapshot.measurements);
             snapshot.diagnosis = diagnose(&snapshot.measurements);
-            let report = report(&snapshot, demo::now()).to_lowercase();
+            let report = report(
+                &snapshot,
+                &SpeedRecord::default(),
+                (demo::now(), demo::now()),
+            )
+            .to_lowercase();
             assert!(report.contains(&text.to_lowercase()), "{report}");
             for secret in SECRETS {
                 assert!(!report.contains(secret), "{report}");
@@ -148,7 +172,11 @@ mod tests {
 
     #[test]
     fn a_report_names_the_version_of_the_app() {
-        let text = report(&demo::snapshot(), demo::now());
+        let text = report(
+            &demo::snapshot(),
+            &SpeedRecord::default(),
+            (demo::now(), demo::now()),
+        );
         let version = text.lines().last().unwrap();
         assert!(version.starts_with(&format!("Vicinity {VERSION}")));
         assert_eq!(version.contains('('), BUILD.is_some());
@@ -156,7 +184,11 @@ mod tests {
 
     #[test]
     fn a_report_of_a_good_connection_is_short() {
-        let text = report(&demo::snapshot(), demo::now());
+        let text = report(
+            &demo::snapshot(),
+            &SpeedRecord::default(),
+            (demo::now(), demo::now()),
+        );
         assert!(text.contains("- No problem found"));
     }
 }

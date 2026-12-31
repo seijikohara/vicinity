@@ -109,7 +109,7 @@ fn render_no_problem(is_measured: bool, cx: &App) -> Div {
         )
 }
 
-fn paragraph(text: impl Into<SharedString>) -> Div {
+pub(super) fn paragraph(text: impl Into<SharedString>) -> Div {
     div()
         .max_w(px(TEXT_WIDTH))
         .text_size(BODY)
@@ -209,7 +209,7 @@ fn render_details(finding: &Finding, cx: &App) -> Div {
         })
 }
 
-fn render_evidence(evidence: &[Evidence], cx: &App) -> Div {
+pub(super) fn render_evidence(evidence: &[Evidence], cx: &App) -> Div {
     let theme = cx.theme();
     let rows = evidence.iter().enumerate().map(|(index, evidence)| {
         h_flex()

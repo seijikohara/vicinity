@@ -24,6 +24,7 @@ It is a native app, written in Rust. [GPUI](https://gpui.rs) draws the window on
 
 - **Diagnosis:** Vicinity measures each part of your connection: signal, access point, router, name lookup, provider, and Internet. It names the part with the problem.
 - **Steps instead of numbers only:** Each finding explains the problem in plain words, shows the measured values, and lists what you can do.
+- **Speed:** A test measures the download speed, the upload speed, and the delay under load. It runs only when you start it.
 - **Devices:** A scan finds the devices on your network with their names, manufacturers, models, and services. Vicinity estimates the kind of each device and shows its reasons.
 - **New devices:** Vicinity remembers your devices and marks each device that it has never seen before. You can add names and notes.
 - **Wi-Fi channels:** A chart shows the networks nearby with the width of their channels. Vicinity recommends a channel and gives the reason.
@@ -118,6 +119,7 @@ The measurements start when you open the app:
 | --- | --- |
 | Find the cause of a slow connection | Press <kbd>⌘1</kbd>, and read the first finding |
 | See the values of one part | Click the part, such as **Router** |
+| Measure the speed of your connection | Press <kbd>⌘1</kbd>, and click **Measure the speed** below the findings |
 | Send the results to your provider | Click **Copy report**, and paste the text into a message |
 | Find the devices on your network | Press <kbd>⌘2</kbd>, and click **Scan** |
 | Name a device | Click the device, and change the name in the details |
@@ -145,6 +147,7 @@ It contacts only these destinations:
 | `1.1.1.1`, `8.8.8.8`, and their IPv6 addresses | Every second | An echo request. The settings contain the list of these servers. |
 | The name servers of your Mac | Every 2 seconds | A question for the address of `apple.com` |
 | `captive.apple.com` | Every 30 seconds, or every 5 seconds without a connection | An unencrypted request for a web page, which finds sign-in pages |
+| Servers of Apple for speed tests | Only after you click **Measure the speed** | As much data as your connection permits for up to 30 seconds |
 | The devices on your network | Only during a scan | Short messages to at most 1,022 addresses of your own network |
 | One device that you select | Only after you click **Check ports** or **Wake** | An echo request and connections to 100 ports, or a wake message |
 
@@ -166,7 +169,7 @@ Vicinity stores the records of your devices in `~/Library/Application Support/Vi
 - **Router:** Vicinity does not change your router. Change the channel in the settings of the router.
 - **Company networks:** Some companies forbid scans. Ask the administrator before you scan such a network.
 - **Languages:** The app is available only in English.
-- **Not included:** Vicinity does not measure the download speed, capture packets, or search for vulnerabilities.
+- **Not included:** Vicinity does not capture packets or search for vulnerabilities.
 
 ## Prior art
 
