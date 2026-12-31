@@ -344,7 +344,7 @@ mod tests {
         test.measure(cx, Story::Good);
         test.update(cx, |window, _| {
             assert!(window.try_find("speed-result").is_some());
-            // The results of the latest minute contain the test.
+            // The latest results contain the test.
             assert!(window.try_find("speed-effect").is_some());
         });
         test.update(cx, |window, cx| window.click("copy-report", cx));

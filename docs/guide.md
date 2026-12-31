@@ -134,7 +134,7 @@ To stop the test, click **Stop**. The test also ends if you close the window or 
 
 The test makes all answers slower, so the route and the findings can show a problem during the test.
 The chart marks the time of the test in gray.
-One minute after the test, the values describe your usual connection again.
+Two minutes after the test, the values describe your usual connection again.
 
 Vicinity uses the command `networkQuality` of macOS for the test.
 

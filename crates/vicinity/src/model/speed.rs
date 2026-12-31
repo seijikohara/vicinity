@@ -5,14 +5,18 @@ use std::{any::Any, collections::VecDeque, sync::Arc};
 use gpui_kit::{Context, Entity, Subscription, Task};
 use jiff::{SignedDuration, Timestamp};
 use vicinity_core::{diagnosis::Measurements, network::NetworkConfiguration, speed::Speed};
-use vicinity_macos::{Error, monitor::Snapshot};
+use vicinity_macos::{
+    Error,
+    monitor::{LONGEST_WINDOW, Snapshot},
+};
 
 use super::{Connection, SPAN};
 use crate::engine::{Engine, SpeedTesting};
 
-/// The time in which a finished test still affects the findings. The monitor
-/// uses the results of the latest minute.
-const AFTER_EFFECT: SignedDuration = SignedDuration::from_mins(1);
+/// The time in which a finished test still affects the measurements. The monitor
+/// keeps the results of the test for the same time.
+pub const AFTER_EFFECT: SignedDuration =
+    SignedDuration::from_secs(LONGEST_WINDOW.as_secs().cast_signed());
 
 /// Measures the speed after a request of the user.
 pub struct SpeedMeter {
@@ -232,16 +236,17 @@ mod tests {
     }
 
     #[test]
-    fn a_test_affects_the_results_for_a_minute() {
+    fn a_test_affects_the_results_until_they_leave_the_monitor() {
         let mut record = SpeedRecord::default();
         assert!(!record.affects(time(0)));
         record.begin(time(10));
         assert!(!record.affects(time(9)));
         assert!(record.affects(time(500)));
         record.end(time(30));
-        assert!(record.affects(time(89)));
-        assert!(!record.affects(time(90)));
-        assert_eq!(record.periods(time(95)), [(time(10), time(30))]);
+        // The monitor keeps 60 results of a name server, one for every 2 seconds.
+        assert!(record.affects(time(149)));
+        assert!(!record.affects(time(150)));
+        assert_eq!(record.periods(time(155)), [(time(10), time(30))]);
     }
 
     #[test]

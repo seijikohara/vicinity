@@ -19,7 +19,7 @@ use super::{
 use crate::{
     assets::IconName,
     format,
-    model::{SpeedMeter, SpeedResult},
+    model::{AFTER_EFFECT, SpeedMeter, SpeedResult},
     theme::{BODY, CAPTION},
     ui::elements::{caption, quiet_icon, section},
 };
@@ -154,8 +154,11 @@ pub(super) fn render_effect(
             .child(quiet_icon(IconName::Activity, cx).xsmall().mt_0p5())
             .child(
                 caption(
-                    "The speed test makes all answers slower. The response times and the findings \
-                     describe your usual connection again one minute after the test.",
+                    format!(
+                        "The speed test makes all answers slower. The response times and the \
+                         findings describe your usual connection again {} minutes after the test.",
+                        AFTER_EFFECT.as_mins()
+                    ),
                     cx,
                 )
                 .flex_1()
