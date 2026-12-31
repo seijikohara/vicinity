@@ -141,6 +141,9 @@ mod tests {
                     theme.sidebar,
                     theme.list_hover,
                     composite(theme.list_active, theme.background),
+                    theme.table_head,
+                    theme.table_hover,
+                    composite(theme.table_active, theme.background),
                 ];
                 let texts = [
                     theme.foreground,
@@ -150,6 +153,10 @@ mod tests {
                     theme.green,
                     theme.yellow,
                     theme.magenta,
+                    theme.primary,
+                    theme.info,
+                    theme.warning,
+                    theme.danger,
                 ];
                 for surface in surfaces {
                     for text in texts {
@@ -159,6 +166,11 @@ mod tests {
                             "{appearance:?}: {text} on {surface} has {contrast:.2}"
                         );
                     }
+                }
+                // An alert colors its surface with 4% of the color of its text.
+                for text in [theme.info, theme.success, theme.warning, theme.danger] {
+                    let surface = composite(text.opacity(0.04), theme.background);
+                    assert!(contrast(text, surface) >= TEXT, "{appearance:?}: {text}");
                 }
                 assert!(contrast(theme.primary_foreground, theme.primary) >= TEXT);
                 assert!(contrast(theme.danger_foreground, theme.danger) >= TEXT);

@@ -3,20 +3,23 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Rems, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Icon, Sizable as _,
+        alert::Alert,
         button::{Button, ButtonVariants as _},
+        description_list::DescriptionList,
+        empty::EmptyContent,
         h_flex,
         scroll::Scrollbar,
-        tooltip::Tooltip,
+        tag::Tag,
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    rems,
 };
 use vicinity_core::{
     interfaces::{InterfaceDetails, InterfaceState},
@@ -30,15 +33,13 @@ use crate::{
     model::{Fact, Interfaces},
     theme::{BODY, CAPTION, tabular},
     ui::elements::{
-        Placeholder, badge, banner, caption, copy, fact, quiet_icon, reading, section, tab_stop,
+        badge, caption, copy, disclosure, empty, facts, notice, quiet_icon, reading, section,
     },
 };
 
-/// The narrowest column that shows a complete IPv6 address with its kind.
-const COLUMN_WIDTH: f32 = 400.;
-/// The distance of the values from the edge of the box. The values start below
-/// the title.
-const INDENT: f32 = 39.;
+/// The narrowest column that shows a complete IPv6 address with its kind. The
+/// width follows the size of the text, and is 432 pixels with the default size.
+const COLUMN_WIDTH: Rems = rems(27.);
 
 /// Shows the state and the values of each interface.
 pub struct InterfacesPage {
@@ -164,74 +165,55 @@ impl InterfacesPage {
         let name = details.interface.name.clone();
         let title = details.title();
         let state = details.state.name();
-        let (chevron, color) = (
-            if is_open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            },
-            if details.state == InterfaceState::Connected {
-                theme.green
-            } else {
-                theme.muted_foreground
-            },
-        );
-        let id = SharedString::from(format!("interface-{name}"));
-        let header = tab_stop(h_flex().id(id).test_support(), cx)
-            .role(Role::Button)
-            .aria_label(if problems.is_empty() {
-                format!("{title}, {state}")
-            } else {
-                format!("{title}, {state}, with a problem")
-            })
-            .aria_expanded(is_open)
-            .min_h(px(36.))
-            .px_3()
-            .gap_2p5()
-            .rounded(theme.radius)
-            .cursor_default()
-            .hover(|this| this.bg(theme.list_hover))
-            .active(|this| this.bg(theme.list_active))
+        let color = if details.state == InterfaceState::Connected {
+            theme.green
+        } else {
+            theme.muted_foreground
+        };
+        let label = if problems.is_empty() {
+            format!("{title}, {state}")
+        } else {
+            format!("{title}, {state}, with a problem")
+        };
+        let header = h_flex()
+            .w_full()
+            .gap_2()
             .child(quiet_icon(kind_icon(details.interface.kind), cx))
+            .child(div().min_w_0().truncate().child(title))
+            .when(is_default, |this| {
+                this.child(badge("Main connection", Tag::primary()))
+            })
+            .when(!problems.is_empty(), |this| {
+                this.child(
+                    Icon::new(IconName::TriangleAlert)
+                        .small()
+                        .text_color(theme.yellow),
+                )
+            })
+            .child(div().flex_1())
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(BODY)
-                            .font_medium()
-                            .child(title),
-                    )
-                    .when(is_default, |this| {
-                        this.child(badge("Main connection", theme.primary))
-                    })
-                    .when(!problems.is_empty(), |this| {
-                        this.child(
-                            Icon::new(IconName::TriangleAlert)
-                                .small()
-                                .text_color(theme.yellow),
-                        )
-                    }),
-            )
-            .child(div().text_size(CAPTION).text_color(color).child(state))
-            .child(quiet_icon(chevron, cx))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open.insert(name.clone(), !is_open);
-                cx.notify();
-            }));
-        let content = is_open.then(|| self.render_details(details, &problems, cx));
-        v_flex()
-            .flex_none()
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded(cx.theme().radius_lg)
-            .p_px()
-            .child(header)
-            .children(content)
+                div()
+                    .flex_none()
+                    .text_size(CAPTION)
+                    .text_color(color)
+                    .child(state),
+            );
+        let id = SharedString::from(format!("interface-{name}"));
+        let page = cx.entity();
+        let content = self.render_details(details, &problems, cx);
+        disclosure(
+            id,
+            label,
+            header,
+            content,
+            is_open,
+            move |is_open, _, cx| {
+                page.update(cx, |page, cx| {
+                    page.open.insert(name.clone(), is_open);
+                    cx.notify();
+                });
+            },
+        )
     }
 
     fn render_details(
@@ -242,19 +224,11 @@ impl InterfacesPage {
     ) -> Div {
         let facts = self.model.read(cx).facts(details);
         let name = details.interface.name.clone();
-        let problems = problems.iter().map(|problem| {
-            h_flex()
-                .items_start()
-                .gap_2()
+        let problems = problems.iter().enumerate().map(|(index, problem)| {
+            Alert::warning(("problem", index), problem.clone())
+                .small()
+                .icon(IconName::TriangleAlert)
                 .text_size(BODY)
-                .line_height(relative(1.5))
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .small()
-                        .mt_0p5()
-                        .text_color(cx.theme().yellow),
-                )
-                .child(div().flex_1().min_w_0().child(problem.clone()))
         });
         let columns = [("network", &facts.network), ("link", &facts.link)]
             .into_iter()
@@ -263,9 +237,8 @@ impl InterfacesPage {
                 let id = format!("{name}-{group}");
                 v_flex()
                     .flex_1()
-                    .min_w(px(COLUMN_WIDTH))
-                    .gap_0p5()
-                    .children(render_facts(&id, facts, cx))
+                    .min_w(COLUMN_WIDTH)
+                    .child(render_facts(&id, facts, cx))
             });
         let button = Button::new(SharedString::from(format!("copy-{name}")))
             .outline()
@@ -279,10 +252,6 @@ impl InterfacesPage {
             });
         v_flex()
             .gap_3()
-            .pl(px(INDENT))
-            .pr_3()
-            .pt_1()
-            .pb_3()
             .children(problems)
             .child(
                 h_flex()
@@ -300,49 +269,46 @@ impl InterfacesPage {
     }
 
     /// Shows the reason if macOS did not return the interfaces.
-    fn render_error(&self, cx: &App) -> Option<Div> {
+    fn render_error(&self, cx: &App) -> Option<AnyElement> {
         let error = self.model.read(cx).error()?;
-        let content = h_flex()
-            .id("interfaces-error")
-            .test_support()
-            .flex_1()
-            .min_w_0()
-            .child(format!("{error}. The page shows the previous values."));
-        Some(banner(IconName::CircleAlert, cx.theme().red, content, cx))
+        let text = format!("{error}. The page shows the previous values.");
+        Some(notice(
+            Alert::error("interfaces-error", text),
+            IconName::CircleAlert,
+        ))
     }
 }
 
 /// Shows the values of a group. A click on a value copies the value.
-fn render_facts(group: &str, facts: &[Fact], cx: &App) -> Vec<Div> {
+fn render_facts(group: &str, values: &[Fact], cx: &App) -> DescriptionList {
     let mut previous = "";
-    let mut rows = Vec::with_capacity(facts.len());
-    for (index, item) in facts.iter().enumerate() {
+    let mut rows = Vec::with_capacity(values.len());
+    for (index, item) in values.iter().enumerate() {
         // The name appears only once for several values.
         let name = if item.name == previous { "" } else { item.name };
         previous = item.name;
         let id = SharedString::from(format!("{group}-{index}"));
-        rows.push(fact(name, render_value(id, item, cx), cx));
+        rows.push((name, render_value(id, item, cx)));
     }
-    rows
+    facts(rows)
 }
 
 fn render_value(id: SharedString, fact: &Fact, cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let (name, copied) = (fact.name, fact.copied.clone());
-    let value = tab_stop(div().id(id).test_support(), cx)
-        .role(Role::Button)
-        .aria_label(format!("Copy {name} {}", fact.value))
+    let copied = fact.copied.clone();
+    let value = Button::new(id)
+        .ghost()
+        .xsmall()
+        .flex_shrink_1()
         .min_w_0()
-        // The border and the padding do not move the text.
-        .ml(px(-5.))
-        .my(px(-1.))
-        .px_1()
-        .rounded(theme.radius)
-        .cursor_pointer()
-        .hover(|this| this.bg(theme.list_hover))
-        .active(|this| this.bg(theme.list_active))
-        .tooltip(|window, cx| Tooltip::new("Click to copy").build(window, cx))
-        .child(fact.value.clone())
+        .accessibility_label(format!("Copy {} {}", fact.name, fact.value))
+        .tooltip(format!("Copy {}", fact.value))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(BODY)
+                .child(fact.value.clone()),
+        )
         .on_click(move |_, window, cx| {
             copy(
                 copied.clone(),
@@ -368,18 +334,21 @@ impl Render for InterfacesPage {
         let model = self.model.read(cx);
         let Some(interfaces) = model.reading().map(|reading| reading.interfaces.clone()) else {
             return page.child(match model.error() {
-                Some(error) => {
-                    Placeholder::new(IconName::CircleAlert, "Vicinity cannot read the interfaces")
-                        .explanation(format!("{error}."))
-                        .action(
-                            Button::new("read-again")
-                                .primary()
-                                .label("Try again")
-                                .on_click(dispatch(Refresh)),
-                        )
-                        .render(cx)
-                }
-                None => reading("Reading the interfaces", cx),
+                Some(error) => empty(
+                    IconName::CircleAlert,
+                    "Vicinity cannot read the interfaces",
+                    Some(format!("{error}.").into()),
+                )
+                .content(
+                    EmptyContent::new().child(
+                        Button::new("read-again")
+                            .primary()
+                            .label("Try again")
+                            .on_click(dispatch(Refresh)),
+                    ),
+                )
+                .into_any_element(),
+                None => reading("Reading the interfaces").into_any_element(),
             });
         };
         let (used, unused): (Vec<_>, Vec<_>) =
@@ -408,13 +377,17 @@ impl Render for InterfacesPage {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use gpui_kit::{TestAppContext, WindowVisibility, test::TestWindowExt as _};
+    use gpui_kit::{TestAppContext, WindowVisibility, px, size, test::TestWindowExt as _};
     use vicinity_core::interfaces::InterfaceReading;
 
     use super::*;
     use crate::{
         demo::{self, DemoEngine},
-        ui::{Page, testing::TestWindow},
+        settings::{Settings, TEXT_SIZES},
+        ui::{
+            Page,
+            testing::{DISCLOSURE, TestWindow},
+        },
     };
 
     fn readings(test: &TestWindow) -> usize {
@@ -571,8 +544,12 @@ mod tests {
             assert!(window.try_find("copy-en0").is_some());
             assert!(window.try_find("copy-en1").is_none());
         });
-        test.update(cx, |window, cx| window.click("interface-en1", cx));
-        test.update(cx, |window, cx| window.click("interface-en0", cx));
+        test.update(cx, |window, cx| {
+            window.within("interface-en1").click(DISCLOSURE, cx);
+        });
+        test.update(cx, |window, cx| {
+            window.within("interface-en0").click(DISCLOSURE, cx);
+        });
         // The choice stays after the next reading.
         wait(cx, 2);
         test.update(cx, |window, _| {
@@ -588,6 +565,46 @@ mod tests {
         assert_eq!(clipboard(cx), "192.168.4.23");
         test.update(cx, |window, cx| window.click("en0-link-0", cx));
         assert_eq!(clipboard(cx), "3c:22:fb:01:02:03");
+    }
+
+    #[gpui_kit::test]
+    fn an_address_is_complete_with_every_text_size(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        let values: Vec<_> = cx.update(|cx| {
+            let model = test.shell.read(cx).interfaces().read(cx);
+            let facts = model.facts(model.interface("en0").unwrap()).network;
+            facts.into_iter().map(|fact| fact.value).collect()
+        });
+        assert!(values.contains(&"2001:db8:4:0:5c1d:7e02:93ab:41f6/64".to_owned()));
+        for text_size in TEXT_SIZES {
+            cx.update(|cx| Settings::update(cx, |settings| settings.text_size = text_size));
+            let mut widths = |window_size| {
+                cx.simulate_window_resize(test.window, window_size);
+                test.update(cx, |_, _| ());
+                test.update(cx, |window, _| {
+                    let widths = values.iter().enumerate().map(|(index, value)| {
+                        let id = SharedString::from(format!("en0-network-{index}"));
+                        (value.clone(), window.find(id).bounds().size.width)
+                    });
+                    widths.collect::<Vec<_>>()
+                })
+            };
+            // The widest window has space for every value.
+            let complete = widths(size(px(4_000.), px(2_000.)));
+            let visible = widths(size(px(1_280.), px(800.)));
+            assert_eq!(visible, complete, "text size {text_size}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_tooltip_shows_the_complete_value(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        let address = fact(&test, cx, "en0", "IPv6").value;
+        test.update(cx, |window, _| {
+            // GPUI Kit reads the tooltip to a screen reader as the description.
+            let button = window.find("en0-network-1");
+            assert_eq!(button.description(), Some(&*format!("Copy {address}")));
+        });
     }
 
     #[gpui_kit::test]

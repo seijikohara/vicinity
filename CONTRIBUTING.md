@@ -3,7 +3,7 @@
 The document is for Rust developers who want to change Vicinity.
 
 - **Language:** Vicinity is a native macOS app, written in Rust.
-- **User interface:** [GPUI](https://gpui.rs) draws the window on the GPU.
+- **User interface:** [GPUI](https://gpui.rs) draws the window on the GPU. [GPUI Kit](https://crates.io/crates/gpui-kit) provides GPUI and the components of the window.
 - **Speed test:** The app runs the command `networkQuality` of macOS.
 - **Data:** The app keeps the records of the devices in a JSON file, and the settings in the user defaults of macOS.
 
@@ -94,7 +94,12 @@ flowchart TD
 | `crates/vicinity_macos/src/interfaces.rs` | Reads the network interfaces with their addresses and counters |
 | `crates/vicinity/src/engine.rs` | Separates the app from the network, so that the tests can replace the network |
 | `crates/vicinity/src/model` | Holds the state of the pages, and writes the records |
+| `crates/vicinity/src/actions.rs` | Lists the commands, the keys, and the menus |
+| `crates/vicinity/src/theme.rs` | Defines the text sizes, and the colors for the states of a connection |
 | `crates/vicinity/src/ui` | Draws the window |
+| `crates/vicinity/src/ui/elements.rs` | Combines components of GPUI Kit for several pages, and contains the small elements without a component |
+| `crates/vicinity/src/ui/table.rs` | Contains the shared parts of the two lists, which use the data table of GPUI Kit |
+| `crates/vicinity/src/ui/repeats.rs` | Keeps the text of the fields while a key repeats |
 | `script/bundle` | Creates and signs the app bundle |
 | `script/third-party-licenses` | Collects the licenses of the dependencies for the app bundle |
 | `script/vendor-table` | Builds the table of the manufacturers from the registries of the IEEE |
@@ -125,6 +130,13 @@ flowchart TD
 - **The same Bonjour services in two places:** `NSBonjourServices` in `resources/Info.plist` lists the services of `COMMON_SERVICES` in `mdns.rs`. Change both lists.
 - **An autorelease pool for each call to a framework:** The thread of the monitor never ends, so macOS does not free the objects of the calls. Use `autoreleasepool`.
 - **A reason for each `unsafe` block:** Describe in a `SAFETY` comment why the call is correct.
+
+## Components and dependencies
+
+- **Components:** Build the window with the components of [GPUI Kit](https://gpui-kit.com). Create an own element only if GPUI Kit has no component with the function, and describe the reason in a comment.
+- **Versions:** Keep each crate at its latest version. The command `cargo update --dry-run --verbose` lists the crates with a newer version.
+- **Older versions:** If another crate needs an older version, write the reason above the entry in `Cargo.toml`.
+- **Unused crates:** Remove each crate and each feature that the code does not use.
 
 ## Sign the app with your own certificate
 

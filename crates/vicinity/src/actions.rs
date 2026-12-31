@@ -1,14 +1,26 @@
 //! Commands, key bindings, and menus.
 
 use gpui_kit::{
-    Action, App, ClickEvent, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, actions,
+    Action, App, ClickEvent, KeyBinding, Menu, MenuItem, NoAction, OsAction, SystemMenuType,
+    Window, actions,
+    base::actions::{SelectDown, SelectFirst, SelectLast, SelectUp},
     component::input,
 };
 
 /// The key context of the main window.
 pub const WINDOW_CONTEXT: &str = "Vicinity";
-/// The key context of a list with rows that the user can select.
-pub const LIST_CONTEXT: &str = "VicinityList";
+/// The key context of a table with rows that the user can select. GPUI Kit binds
+/// the arrow keys, Home, End, Page Up, and Page Down.
+const TABLE_CONTEXT: &str = "DataTable";
+/// The key context of a table without an open menu. The menu of a row is a part of
+/// the table, but its keys must not use the selected row.
+const TABLE_WITHOUT_MENU_CONTEXT: &str = "DataTable && !PopupMenu";
+/// The key context of the menu of a row.
+const ROW_MENU_CONTEXT: &str = "DataTable > PopupMenu";
+/// The key context of the search field of a palette.
+const PALETTE_CONTEXT: &str = "Command > Input";
+/// The key context of a button that opens a menu.
+pub const MENU_BUTTON_CONTEXT: &str = "Popover";
 
 /// The website of the project.
 pub const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
@@ -71,14 +83,6 @@ actions!(
         CopyReport,
         /// Shows all commands.
         ShowCommands,
-        /// Moves the selection to the next row.
-        SelectNext,
-        /// Moves the selection to the previous row.
-        SelectPrevious,
-        /// Moves the selection to the first row.
-        SelectFirst,
-        /// Moves the selection to the last row.
-        SelectLast,
         /// Copies the main value of the selected row.
         CopyRow,
     ]
@@ -119,17 +123,24 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-cmd-e", ExportDevices, window),
     ]);
 
-    let list = Some(LIST_CONTEXT);
+    // GPUI Kit also performs the actions of the keys while the keys repeat. The
+    // palette and the window handle the keys, and ignore the repetitions.
     cx.bind_keys([
-        KeyBinding::new("down", SelectNext, list),
-        KeyBinding::new("up", SelectPrevious, list),
-        KeyBinding::new("j", SelectNext, list),
-        KeyBinding::new("k", SelectPrevious, list),
-        KeyBinding::new("home", SelectFirst, list),
-        KeyBinding::new("end", SelectLast, list),
-        KeyBinding::new("cmd-up", SelectFirst, list),
-        KeyBinding::new("cmd-down", SelectLast, list),
-        KeyBinding::new("cmd-c", CopyRow, list),
+        KeyBinding::new("enter", NoAction, Some(PALETTE_CONTEXT)),
+        KeyBinding::new("enter", NoAction, Some(MENU_BUTTON_CONTEXT)),
+        KeyBinding::new("space", NoAction, Some(MENU_BUTTON_CONTEXT)),
+    ]);
+
+    let table = Some(TABLE_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("j", SelectDown, table),
+        KeyBinding::new("k", SelectUp, table),
+        KeyBinding::new("cmd-up", SelectFirst, table),
+        KeyBinding::new("cmd-down", SelectLast, table),
+        KeyBinding::new("cmd-c", CopyRow, Some(TABLE_WITHOUT_MENU_CONTEXT)),
+        // The keys of GPUI Kit move the selection below the menu.
+        KeyBinding::new("pageup", NoAction, Some(ROW_MENU_CONTEXT)),
+        KeyBinding::new("pagedown", NoAction, Some(ROW_MENU_CONTEXT)),
     ]);
     cx.set_menus(menus());
 }

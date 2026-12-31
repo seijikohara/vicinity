@@ -15,7 +15,7 @@ vicinity_core = { path = "crates/vicinity_core" }
 vicinity_macos = { path = "crates/vicinity_macos" }
 
 # The library contains GPUI, so the app always has a matching version of both.
-gpui-kit = { version = "1.2.0", features = ["syntect"] }
+gpui-kit = "1.2.0"
 
 anyhow = "1"
 dispatch2 = "0.3"

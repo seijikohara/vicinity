@@ -1,12 +1,18 @@
 //! The conclusions from the measurements, and the numbers of each server.
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex},
+    App, Context, Div, IntoElement, ParentElement as _, Rems, SharedString, Styled as _,
+    component::{
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        alert::Alert,
+        description_list::{DescriptionItem, DescriptionList},
+        h_flex,
+        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
+        v_flex,
+    },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px, relative, rems,
 };
 use vicinity_core::diagnosis::{
     Diagnosis, Evidence, Finding, Health, Measurements, Severity, Stage, Target, milliseconds,
@@ -15,19 +21,21 @@ use vicinity_core::diagnosis::{
 
 use super::{DiagnosisPage, route::health_icon};
 use crate::{
-    assets::IconName,
     format,
     theme::{BODY, CAPTION, health_color, tabular},
-    ui::elements::{caption, quiet_icon, section, tab_stop},
+    ui::elements::{caption, disclosure, section},
 };
 
 /// The width of the table with the numbers behind a conclusion.
-const EVIDENCE_WIDTH: f32 = 264.;
+const EVIDENCE_WIDTH: Rems = rems(18.);
 /// The widest line of a text.
 const TEXT_WIDTH: f32 = 560.;
+/// The share of the names in the table.
+const EVIDENCE_LABEL_SHARE: f32 = 0.5;
+/// The width of the column with the kinds of the servers.
+const KIND_WIDTH: f32 = 128.;
 /// The width of a column with numbers.
 const NUMBER_WIDTH: f32 = 88.;
-const ROW_HEIGHT: f32 = 28.;
 
 const fn severity_name(severity: Severity) -> &'static str {
     match severity {
@@ -76,7 +84,7 @@ pub(super) fn render(
     content.child(section("Findings")).children(findings)
 }
 
-fn render_no_problem(is_measured: bool, cx: &App) -> Div {
+fn render_no_problem(is_measured: bool, cx: &App) -> Alert {
     let (health, title, explanation) = if is_measured {
         (
             Health::Good,
@@ -92,21 +100,10 @@ fn render_no_problem(is_measured: bool, cx: &App) -> Div {
             "Vicinity needs a few seconds before it can judge your connection.",
         )
     };
-    h_flex()
-        .items_start()
-        .gap_3()
-        .child(
-            Icon::new(health_icon(health))
-                .small()
-                .mt_0p5()
-                .text_color(health_color(health, cx)),
-        )
-        .child(
-            v_flex()
-                .gap_1()
-                .child(section(title))
-                .child(paragraph(explanation).text_color(cx.theme().muted_foreground)),
-        )
+    Alert::new("no-problem", explanation)
+        .icon(Icon::new(health_icon(health)).text_color(health_color(health, cx)))
+        .title(title)
+        .text_size(BODY)
 }
 
 pub(super) fn paragraph(text: impl Into<SharedString>) -> Div {
@@ -122,49 +119,36 @@ fn render_finding(
     is_open: bool,
     cx: &mut Context<DiagnosisPage>,
 ) -> impl IntoElement + use<> {
-    let theme = cx.theme();
     let health = health(finding.severity);
     let color = health_color(health, cx);
     let title: SharedString = finding.title.clone().into();
     let severity = severity_name(finding.severity);
-    let chevron = if is_open {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
-    let header = tab_stop(h_flex().id(title.clone()).test_support(), cx)
-        .role(Role::Button)
-        .aria_label(format!("{severity}: {title}"))
-        .aria_expanded(is_open)
-        .min_h(px(36.))
-        .px_3()
-        .gap_2p5()
-        .rounded(theme.radius)
-        .cursor_default()
-        .hover(|this| this.bg(theme.list_hover))
-        .active(|this| this.bg(theme.list_active))
+    let header = h_flex()
+        .w_full()
+        .gap_2()
         .child(Icon::new(health_icon(health)).small().text_color(color))
+        .child(div().flex_1().min_w_0().child(title.clone()))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .text_size(BODY)
-                .font_medium()
-                .child(title.clone()),
-        )
-        .child(div().text_size(CAPTION).text_color(color).child(severity))
-        .child(quiet_icon(chevron, cx))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.open_findings.insert(title.to_string(), !is_open);
-            cx.notify();
-        }));
-    v_flex()
-        .border_1()
-        .border_color(theme.border)
-        .rounded(theme.radius_lg)
-        .p_px()
-        .child(header)
-        .when(is_open, |this| this.child(render_details(finding, cx)))
+                .flex_none()
+                .text_size(CAPTION)
+                .text_color(color)
+                .child(severity),
+        );
+    let page = cx.entity();
+    disclosure(
+        title.clone(),
+        format!("{severity}: {title}"),
+        header,
+        render_details(finding, cx),
+        is_open,
+        move |is_open, _, cx| {
+            page.update(cx, |page, cx| {
+                page.open_findings.insert(title.to_string(), is_open);
+                cx.notify();
+            });
+        },
+    )
 }
 
 fn render_details(finding: &Finding, cx: &App) -> Div {
@@ -184,11 +168,6 @@ fn render_details(finding: &Finding, cx: &App) -> Div {
     h_flex()
         .items_start()
         .gap_6()
-        // The text starts below the title.
-        .pl(px(39.))
-        .pr_3()
-        .pt_1()
-        .pb_3()
         .child(
             v_flex()
                 .flex_1()
@@ -205,36 +184,25 @@ fn render_details(finding: &Finding, cx: &App) -> Div {
                 }),
         )
         .when(!finding.evidence.is_empty(), |this| {
-            this.child(render_evidence(&finding.evidence, cx))
+            this.child(render_evidence(&finding.evidence))
         })
 }
 
-pub(super) fn render_evidence(evidence: &[Evidence], cx: &App) -> Div {
-    let theme = cx.theme();
-    let rows = evidence.iter().enumerate().map(|(index, evidence)| {
-        h_flex()
-            .min_h(px(ROW_HEIGHT))
-            .justify_between()
-            .gap_3()
-            .px_3()
-            .when(index > 0, |this| {
-                this.border_t_1().border_color(theme.border)
-            })
-            .child(caption(evidence.label.clone(), cx).min_w_0())
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(CAPTION)
-                    .font_features(tabular())
-                    .child(evidence.value.clone()),
-            )
+pub(super) fn render_evidence(evidence: &[Evidence]) -> Div {
+    let rows = evidence.iter().map(|evidence| {
+        let text = |text: &str| div().text_size(CAPTION).child(text.to_owned());
+        DescriptionItem::new(text(&evidence.label).into_any_element()).value(
+            text(&evidence.value)
+                .font_features(tabular())
+                .into_any_element(),
+        )
     });
-    v_flex()
-        .flex_none()
-        .w(px(EVIDENCE_WIDTH))
-        .rounded(theme.radius)
-        .bg(theme.group_box)
-        .children(rows)
+    div().flex_none().w(EVIDENCE_WIDTH).child(
+        DescriptionList::new()
+            .columns(1)
+            .label_width(relative(EVIDENCE_LABEL_SHARE))
+            .children(rows),
+    )
 }
 
 /// Shows the numbers of each server that a user can hide.
@@ -248,101 +216,65 @@ pub(super) fn render_servers(
         ("Internet", &measurements.internet),
         ("Internet, IPv6", &measurements.internet_ipv6),
     ];
-    let servers: Vec<(&str, &Target)> = groups
+    let servers: Vec<(&'static str, &Target)> = groups
         .into_iter()
         .flat_map(|(kind, targets)| targets.iter().map(move |target| (kind, target)))
         .collect();
     if servers.is_empty() {
         return None;
     }
-    let is_open = page.shows_servers;
-    let chevron = if is_open {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
-    let theme = cx.theme();
-    let header = tab_stop(h_flex().id("servers").test_support(), cx)
-        .role(Role::Button)
-        .aria_label("Measured servers")
-        .aria_expanded(is_open)
-        .h(px(ROW_HEIGHT))
-        // The arrow is at the left edge of the page, like the text above.
-        .ml(px(-5.))
-        .px_1()
-        .gap_1p5()
-        .rounded(theme.radius)
-        .cursor_default()
-        .hover(|this| this.bg(theme.list_hover))
-        .active(|this| this.bg(theme.list_active))
-        .child(quiet_icon(chevron, cx))
-        .child(section("Measured servers"))
-        .child(caption(format::digits(servers.len()), cx).font_features(tabular()))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.shows_servers = !this.shows_servers;
-            cx.notify();
-        }));
-    Some(
-        v_flex()
-            .items_start()
-            .gap_1()
-            .child(header)
-            .when(is_open, |this| {
-                this.child(
-                    v_flex().w_full().child(render_server_names(cx)).children(
-                        servers
-                            .iter()
-                            .map(|(kind, target)| render_server(kind, target, cx)),
-                    ),
-                )
-            }),
-    )
+    let count = format::digits(servers.len());
+    let header = h_flex()
+        .gap_2()
+        .child("Measured servers")
+        .child(caption(count, cx).font_features(tabular()));
+    let page_entity = cx.entity();
+    Some(disclosure(
+        "servers",
+        "Measured servers",
+        header,
+        render_server_table(&servers),
+        page.shows_servers,
+        move |is_open, _, cx| {
+            page_entity.update(cx, |page, cx| {
+                page.shows_servers = is_open;
+                cx.notify();
+            });
+        },
+    ))
 }
 
-fn server_row(cells: [AnyElement; 2], numbers: [SharedString; 4]) -> Div {
-    let [kind, address] = cells;
-    h_flex()
-        .h(px(ROW_HEIGHT))
-        .gap_3()
-        .text_size(BODY)
-        .font_features(tabular())
-        .child(div().flex_none().w(px(120.)).truncate().child(kind))
-        .child(div().flex_1().min_w_0().truncate().child(address))
-        .children(numbers.map(|number| {
-            div()
-                .flex_none()
-                .w(px(NUMBER_WIDTH))
-                .text_right()
-                .child(number)
-        }))
-}
-
-fn render_server_names(cx: &App) -> Div {
-    server_row(
-        ["Kind".into_any_element(), "Address".into_any_element()],
-        ["Time", "Highest", "Jitter", "Lost"].map(Into::into),
-    )
-    .text_size(CAPTION)
-    .text_color(cx.theme().muted_foreground)
-}
-
-fn render_server(kind: &'static str, target: &Target, cx: &App) -> Div {
-    let statistics = &target.statistics;
-    let time = |time: Option<_>| -> SharedString {
-        time.map_or("–".into(), |time| milliseconds(time).into())
-    };
-    server_row(
-        [
-            kind.into_any_element(),
-            target.address.to_string().into_any_element(),
-        ],
-        [
+fn render_server_table(servers: &[(&'static str, &Target)]) -> Table {
+    let head = |name: &'static str| TableHead::new().text_size(CAPTION).child(name);
+    let number_head = |name| head(name).w(px(NUMBER_WIDTH)).text_right();
+    let names = TableRow::new()
+        .child(head("Kind").w(px(KIND_WIDTH)))
+        .child(head("Address"))
+        .children(["Time", "Highest", "Jitter", "Lost"].map(number_head));
+    let rows = servers.iter().map(|(kind, target)| {
+        let statistics = &target.statistics;
+        let time = |time: Option<_>| time.map_or_else(|| "–".to_owned(), milliseconds);
+        let numbers = [
             time(statistics.median),
             time(statistics.highest),
             time(statistics.jitter),
-            percent(statistics.loss()).into(),
-        ],
-    )
-    .border_t_1()
-    .border_color(cx.theme().border)
+            percent(statistics.loss()),
+        ];
+        TableRow::new()
+            .child(TableCell::new().w(px(KIND_WIDTH)).child(*kind))
+            .child(TableCell::new().child(target.address.to_string()))
+            .children(numbers.map(|number| {
+                TableCell::new()
+                    .w(px(NUMBER_WIDTH))
+                    .text_right()
+                    .child(number)
+            }))
+    });
+    Table::new()
+        .small()
+        .accessibility_label("Measured servers")
+        .text_size(BODY)
+        .font_features(tabular())
+        .child(TableHeader::new().child(names))
+        .child(TableBody::new().children(rows))
 }

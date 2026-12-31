@@ -3,22 +3,29 @@
 mod list;
 mod spectrum;
 
+use std::rc::Rc;
+
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    base::actions::Cancel,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        alert::Alert,
         button::{Button, ButtonVariants as _},
+        description_list::{DescriptionItem, DescriptionList},
+        empty::EmptyContent,
         h_flex,
         input::{InputEvent, InputState},
         scroll::Scrollbar,
         tab::{Tab, TabBar},
+        table::{TableEvent, TableState},
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px,
 };
 use vicinity_core::{
     channel::{Band, Channel},
@@ -30,51 +37,50 @@ use vicinity_macos::{
     wifi::WifiState,
 };
 
-use self::list::Order;
+use self::list::{Column, NetworkTable, is_same};
 use crate::{
-    actions::{
-        CopyRow, LIST_CONTEXT, Refresh, SelectFirst, SelectLast, SelectNext, SelectPrevious,
-        dispatch,
-    },
+    actions::{CopyRow, Refresh, dispatch},
     assets::IconName,
     format,
     model::Wifi,
     settings::Settings,
-    theme::{BODY, TITLE, tabular},
+    theme::{BODY, CAPTION, TITLE, tabular},
     ui::{
-        elements::{Placeholder, banner, caption, copy, reading, section},
-        sidebar,
+        elements::{banner, caption, copy, empty, notice, reading, section},
+        sidebar, table,
     },
 };
 
-/// The number of elements above the first row in the scrolling part.
-const ELEMENTS_ABOVE_ROWS: usize = 3;
+/// The space around the table.
+const MARGIN: Pixels = px(16.);
+/// The position of the table in the scrolling part.
+const TABLE_INDEX: usize = 2;
+
+/// The number of facts about the connection in a line. The longest fact fits into
+/// a column of the smallest window.
+const FACT_COLUMNS: usize = 4;
 
 /// Shows the connection, the channels, and the networks nearby.
 pub struct WifiPage {
-    focus: FocusHandle,
     model: Entity<Wifi>,
     search: Entity<InputState>,
     /// The band that the user selected.
     band: Option<Band>,
-    order: Order,
     /// The visible rows.
-    rows: Vec<WifiNetwork>,
+    rows: Rc<[WifiNetwork]>,
+    table: Entity<TableState<NetworkTable>>,
     selected: Option<WifiNetwork>,
+    /// Whether a scan was running at the latest change of the model.
+    is_scanning: bool,
     is_chart_pointed_at: bool,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Focusable for WifiPage {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.table.focus_handle(cx)
     }
-}
-
-/// Returns whether both values describe the same network in different scans.
-fn is_same(first: &WifiNetwork, second: &WifiNetwork) -> bool {
-    first.bssid == second.bssid && first.ssid == second.ssid && first.channel == second.channel
 }
 
 /// Names one or several 20 MHz channels, such as "channels 36–48".
@@ -118,8 +124,20 @@ fn recommendation(analysis: &BandAnalysis) -> String {
 impl WifiPage {
     pub fn new(model: Entity<Wifi>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search networks"));
+        let table = NetworkTable::state(window, cx);
         let subscriptions = [
-            cx.observe(&model, |this, _, cx| this.arrange(cx)),
+            cx.subscribe(&table, |this, _, event, cx| match event {
+                TableEvent::SelectRow(index) => this.show_network(*index, cx),
+                TableEvent::ClearSelection => {
+                    this.selected = None;
+                    cx.notify();
+                }
+                _ => {}
+            }),
+            cx.observe(&model, |this, _, cx| {
+                this.follow_scan(cx);
+                this.arrange(cx);
+            }),
             cx.subscribe(&search, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.arrange(cx);
@@ -127,13 +145,13 @@ impl WifiPage {
             }),
         ];
         Self {
-            focus: cx.focus_handle(),
             model,
             search,
             band: None,
-            order: Order::default(),
-            rows: Vec::new(),
+            rows: Rc::default(),
+            table,
             selected: None,
+            is_scanning: false,
             is_chart_pointed_at: false,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -144,9 +162,26 @@ impl WifiPage {
         &self.search
     }
 
+    /// Removes the selection of a network without a BSSID after a scan. Nothing
+    /// connects such a network with the results of the next scan, even if a result
+    /// has the same values.
+    fn follow_scan(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let was_scanning = std::mem::replace(&mut self.is_scanning, model.is_scanning());
+        // After a failed scan, the list still shows the previous results.
+        let has_results = was_scanning && !self.is_scanning && model.error().is_none();
+        let is_unknown = |network: &WifiNetwork| network.bssid.is_none();
+        if has_results && self.selected.as_ref().is_some_and(is_unknown) {
+            self.selected = None;
+            self.table.update(cx, TableState::clear_selection);
+        }
+    }
+
     /// Computes the rows again.
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let networks = self.model.read(cx).networks();
+        let model = self.model.read(cx);
+        let (networks, access) = (model.networks(), model.access());
+        let had_selection = self.selected.is_some();
         // The signal of the selected network changes with every scan.
         self.selected = self
             .selected
@@ -154,8 +189,31 @@ impl WifiPage {
             .and_then(|selected| networks.iter().find(|other| is_same(&selected, other)))
             .cloned();
         let query = self.search.read(cx).value();
-        self.rows = list::arrange(networks, self.order, &query);
+        let order = self.table.read(cx).delegate().order;
+        self.rows = list::arrange(networks, order, &query).into();
+        let placeholder = if networks.is_empty() {
+            "No Wi-Fi network is nearby."
+        } else {
+            "No network matches the text in the search field."
+        };
+        let rows = self.rows.clone();
+        table::update(&self.table, cx, |table| {
+            table.rows = rows;
+            table.access = access;
+            table.placeholder = placeholder;
+        });
+        if had_selection && self.selected.is_none() {
+            self.table.update(cx, TableState::clear_selection);
+        }
         cx.notify();
+    }
+
+    /// Uses another column for the order, or reverses the order.
+    fn sort(&mut self, column: Column, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, _| {
+            table.delegate_mut().order.select(column);
+        });
+        self.arrange(cx);
     }
 
     /// Returns the band of the chart. The band of the connection comes first.
@@ -166,79 +224,102 @@ impl WifiPage {
             .unwrap_or(Band::Ghz5)
     }
 
-    /// Selects a network, and shows its band.
-    fn select_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the band of the network in a selected row, and scrolls to the row.
+    fn show_network(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(network) = self.rows.get(index) else {
             return;
         };
         self.band = Some(network.channel.band);
         self.selected = Some(network.clone());
-        self.focus.focus(window, cx);
+        self.reveal(index, cx);
         cx.notify();
     }
 
-    fn step(&mut self, distance: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.rows.len().saturating_sub(1);
-        let current = self
-            .rows
-            .iter()
-            .position(|network| Some(network) == self.selected.as_ref());
-        let index = match current {
-            Some(index) => index.saturating_add_signed(distance).min(last),
-            None if distance < 0 => last,
-            None => 0,
+    /// Scrolls the page until the row is visible. The table only scrolls its own
+    /// rows, and a part of the table can be below the window.
+    fn reveal(&self, index: usize, cx: &App) {
+        let Some(table) = self.scroll.bounds_for_item(TABLE_INDEX) else {
+            return;
         };
-        self.reveal(index, window, cx);
+        let rows = self.table.read(cx).vertical_scroll_handle.0.borrow();
+        let rows = &rows.base_handle;
+        let row_height = list::ROW_HEIGHT;
+        // The table shows the row at its edge if the row was not visible before.
+        let top = row_height * index as f32;
+        let bottom = top + row_height - rows.bounds().size.height;
+        let top = top - (-rows.offset().y).clamp(bottom.min(top), top);
+        let top = table.top() + list::BORDER + table::HEADER_HEIGHT + top;
+        let page = self.scroll.bounds();
+        let mut offset = self.scroll.offset();
+        let last = page.bottom() - top - row_height;
+        let first = page.top() - top;
+        offset.y = offset.y.min(last).max(first);
+        self.scroll.set_offset(offset);
     }
 
-    /// Selects a row, and scrolls to it.
-    fn reveal(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.scroll.scroll_to_item(ELEMENTS_ABOVE_ROWS + index);
-        self.select_row(index, window, cx);
+    /// Removes the selection of a network that the search hides. The table handles
+    /// the key only while the selected row is visible.
+    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.take().is_none() {
+            cx.propagate();
+            return;
+        }
+        self.table.update(cx, TableState::clear_selection);
+        cx.notify();
     }
 
     fn copy_address(&mut self, _: &CopyRow, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(bssid) = self.selected.as_ref().and_then(|network| network.bssid) {
+        let row = self.table.read(cx).selected_row();
+        let network = row.and_then(|row| self.rows.get(row));
+        if let Some(bssid) = network.and_then(|network| network.bssid) {
             copy(bssid.to_string(), "Copied the BSSID", "", window, cx);
         }
     }
 
     /// Explains why the page has no networks.
-    fn render_placeholder(&self, cx: &App) -> Option<Div> {
+    fn render_placeholder(&self, cx: &App) -> Option<AnyElement> {
         let model = self.model.read(cx);
         let placeholder = match (model.state(), model.error()) {
-            (Some(WifiState::Missing), _) => {
-                Placeholder::new(IconName::WifiOff, "This Mac has no Wi-Fi")
-                    .explanation("The other pages work with a cable.")
-            }
-            (Some(WifiState::Off), _) => Placeholder::new(IconName::WifiOff, "Wi-Fi is off")
-                .explanation("Turn on Wi-Fi in Control Center to see the networks nearby."),
+            (Some(WifiState::Missing), _) => empty(
+                IconName::WifiOff,
+                "This Mac has no Wi-Fi",
+                Some("The other pages work with a cable.".into()),
+            ),
+            (Some(WifiState::Off), _) => empty(
+                IconName::WifiOff,
+                "Wi-Fi is off",
+                Some("Turn on Wi-Fi in Control Center to see the networks nearby.".into()),
+            ),
             _ if model.has_scanned() => return None,
-            (_, Some(error)) => {
-                Placeholder::new(IconName::CircleAlert, "Vicinity cannot find Wi-Fi networks")
-                    .explanation(format!("{error}."))
-                    .action(
-                        Button::new("scan-again")
-                            .primary()
-                            .label("Scan again")
-                            .on_click(dispatch(Refresh)),
-                    )
-            }
-            _ => return Some(reading("Looking for Wi-Fi networks", cx)),
+            (_, Some(error)) => empty(
+                IconName::CircleAlert,
+                "Vicinity cannot find Wi-Fi networks",
+                Some(format!("{error}.").into()),
+            )
+            .content(
+                EmptyContent::new().child(
+                    Button::new("scan-again")
+                        .primary()
+                        .label("Scan again")
+                        .on_click(dispatch(Refresh)),
+                ),
+            ),
+            _ => return Some(reading("Looking for Wi-Fi networks").into_any_element()),
         };
-        Some(placeholder.render(cx))
+        Some(placeholder.into_any_element())
     }
 
     /// Shows what the user should know before the networks.
-    fn render_banners(&self, cx: &App) -> Vec<Div> {
+    fn render_banners(&self, cx: &App) -> Vec<AnyElement> {
         let model = self.model.read(cx);
         let theme = cx.theme();
-        let row = |text: SharedString| {
+        let row = |text: SharedString, button: Button| {
             h_flex()
                 .flex_1()
                 .min_w_0()
                 .gap_3()
                 .child(div().flex_1().min_w_0().child(text))
+                .child(button.outline().small())
         };
         let mut banners = Vec::new();
         if let Some(explanation) = model.access().explanation() {
@@ -258,24 +339,32 @@ impl WifiPage {
                 }
                 LocationAccess::Allowed | LocationAccess::Restricted => None,
             };
-            let content =
-                row(explanation.into()).children(button.map(|button| button.outline().small()));
-            banners.push(banner(IconName::Lock, theme.primary, content, cx));
+            banners.push(match button {
+                Some(button) => {
+                    let content = row(explanation.into(), button);
+                    banner(IconName::Lock, theme.primary, content, cx).into_any_element()
+                }
+                None => notice(Alert::info("location", explanation), IconName::Lock),
+            });
         }
         if let Some(error) = model.error() {
             let button = Button::new("scan-again")
                 .label("Scan again")
                 .on_click(dispatch(Refresh));
-            let content = row(format!("{error}. The list shows the previous scan.").into())
-                .child(button.outline().small());
-            banners.push(banner(IconName::CircleAlert, theme.red, content, cx));
+            let text = format!("{error}. The list shows the previous scan.");
+            let content = row(text.into(), button);
+            let banner = banner(IconName::CircleAlert, theme.red, content, cx);
+            banners.push(banner.into_any_element());
         }
         let weakness = model
             .current(cx)
             .and_then(|connection| connection.security.weakness());
         if let Some(weakness) = weakness {
-            let content = row(format!("Your network is not safe. {weakness}").into());
-            banners.push(banner(IconName::TriangleAlert, theme.yellow, content, cx));
+            let text = format!("Your network is not safe. {weakness}");
+            banners.push(notice(
+                Alert::warning("weakness", text),
+                IconName::TriangleAlert,
+            ));
         }
         banners
     }
@@ -285,10 +374,8 @@ impl WifiPage {
         let model = self.model.read(cx);
         let strip = h_flex()
             .flex_none()
-            .flex_wrap()
-            .items_end()
-            .gap_x_6()
-            .gap_y_2()
+            .items_start()
+            .gap_6()
             .px_4()
             .py_3()
             .border_b_1()
@@ -309,14 +396,24 @@ impl WifiPage {
                     .truncate()
                     .child(list::name(connection.ssid.as_deref(), model.access())),
             );
-        let facts = connection_facts(connection, model.country());
+        let mut facts = connection_facts(connection, model.country());
+        // Empty items keep the columns of the last line below the others.
+        facts.resize(
+            facts.len().next_multiple_of(FACT_COLUMNS),
+            Default::default(),
+        );
+        let facts = facts.into_iter().map(|(name, value)| {
+            let name = div().text_size(CAPTION).child(name);
+            let value = div().text_size(BODY).font_features(tabular()).child(value);
+            DescriptionItem::new(name.into_any_element()).value(value.into_any_element())
+        });
+        let facts = DescriptionList::vertical()
+            .bordered(false)
+            .columns(FACT_COLUMNS)
+            .children(facts);
         strip
             .child(title)
-            .children(facts.into_iter().map(|(name, value)| {
-                v_flex()
-                    .child(caption(name, cx))
-                    .child(div().text_size(BODY).font_features(tabular()).child(value))
-            }))
+            .child(div().flex_1().min_w_0().child(facts))
     }
 
     fn render_channels(&self, cx: &mut Context<Self>) -> Div {
@@ -367,26 +464,6 @@ impl WifiPage {
                 ))
             })
     }
-
-    fn render_networks(&self, width: f32, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
-        let count = self.rows.len();
-        if count == 0 {
-            let text = if self.model.read(cx).networks().is_empty() {
-                "No Wi-Fi network is nearby."
-            } else {
-                "No network matches the text in the search field."
-            };
-            return vec![caption(text, cx).p_4().into_any_element()];
-        }
-        let access = self.model.read(cx).access();
-        let rows = self.rows.iter().enumerate();
-        rows.map(|(index, network)| {
-            let is_selected = self.selected.as_ref() == Some(network);
-            list::render_row(network, (index, count), is_selected, access, width, cx)
-                .into_any_element()
-        })
-        .collect()
-    }
 }
 
 /// Returns the names and the values that describe the connection.
@@ -422,7 +499,7 @@ fn connection_facts(
 }
 
 /// Shows the best channel with the reason.
-fn render_advice(analysis: &BandAnalysis, cx: &App) -> Div {
+fn render_advice(analysis: &BandAnalysis, cx: &App) -> Alert {
     let theme = cx.theme();
     let is_good = analysis.current.is_some() && analysis.better_channel().is_none();
     let (icon, color) = if is_good {
@@ -431,34 +508,17 @@ fn render_advice(analysis: &BandAnalysis, cx: &App) -> Div {
         (IconName::Lightbulb, theme.primary)
     };
     let has_change = analysis.current.is_some() && !is_good;
-    h_flex()
-        .items_start()
-        .gap_3()
-        .p_3()
-        .rounded(px(10.))
-        .border_1()
-        .border_color(theme.border)
+    let mut advice = analysis.advice.clone();
+    if has_change {
+        advice.push_str(
+            " To change the channel, open the settings of your router. Vicinity does not change \
+             the router.",
+        );
+    }
+    Alert::new("advice", advice)
+        .icon(Icon::new(icon).text_color(color))
+        .title(recommendation(analysis))
         .text_size(BODY)
-        .line_height(relative(1.5))
-        .child(Icon::new(icon).small().mt_0p5().text_color(color))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(div().font_semibold().child(recommendation(analysis)))
-                .child(
-                    div()
-                        .text_color(theme.muted_foreground)
-                        .child(analysis.advice.clone()),
-                )
-                .when(has_change, |this| {
-                    this.child(
-                        "To change the channel, open the settings of your router. Vicinity does \
-                         not change the router.",
-                    )
-                }),
-        )
 }
 
 impl Render for WifiPage {
@@ -469,47 +529,46 @@ impl Render for WifiPage {
                 div()
                     .id("wifi")
                     .size_full()
-                    .track_focus(&self.focus)
+                    .track_focus(&self.focus_handle(cx))
                     .child(placeholder),
             );
         }
         let sidebar = if Settings::get(cx).hides_sidebar {
-            0.
+            Pixels::ZERO
         } else {
-            f32::from(sidebar::width(window))
+            sidebar::width(window)
         };
-        let width = f32::from(window.viewport_size().width) - sidebar;
+        let width = window.viewport_size().width - sidebar;
         let title = h_flex()
             .flex_none()
             .gap_2()
             .px_4()
             .pt_4()
-            .pb_1()
+            .pb_2()
             .child(section("Networks nearby"))
             .child(caption(format::count(self.rows.len(), "network"), cx));
-        // The children of the scrolling part must match `ELEMENTS_ABOVE_ROWS`.
+        // The page scrolls to the table with few rows. A table with more rows
+        // scrolls on its own, because drawing all rows takes too long.
+        let table = div()
+            .flex_none()
+            .h(NetworkTable::height(self.rows.len()) + MARGIN)
+            .max_h_full()
+            .px(MARGIN)
+            .pb(MARGIN)
+            .text_size(BODY)
+            .font_features(tabular())
+            .on_action(cx.listener(Self::copy_address))
+            .on_action(cx.listener(Self::cancel))
+            .child(NetworkTable::render(&self.table, width - MARGIN * 2., cx));
+        // `TABLE_INDEX` is the position of the table.
         let content = v_flex()
             .id("wifi")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .key_context(LIST_CONTEXT)
-            .track_focus(&self.focus)
-            .role(Role::List)
-            .aria_label("Networks nearby")
-            .on_action(cx.listener(|this, _: &SelectNext, window, cx| this.step(1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &SelectPrevious, window, cx| this.step(-1, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &SelectFirst, window, cx| this.reveal(0, window, cx)))
-            .on_action(cx.listener(|this, _: &SelectLast, window, cx| {
-                this.reveal(this.rows.len().saturating_sub(1), window, cx);
-            }))
-            .on_action(cx.listener(Self::copy_address))
             .child(self.render_channels(cx))
             .child(title)
-            .child(list::render_header(self.order, width, cx))
-            .children(self.render_networks(width, cx));
+            .child(table);
         page.children(self.render_banners(cx))
             .child(self.render_connection(cx))
             .child(
@@ -527,7 +586,7 @@ impl Render for WifiPage {
 mod tests {
     use std::time::Duration;
 
-    use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+    use gpui_kit::{Role, ScrollDelta, TestAppContext, point, size, test::TestWindowExt as _};
     use vicinity_core::{
         channel::{ChannelWidth, Regulation},
         channel_analysis::analyze,
@@ -536,7 +595,10 @@ mod tests {
     use super::*;
     use crate::{
         demo::{self, DemoEngine},
-        ui::{Page, testing::TestWindow},
+        ui::{
+            Page,
+            testing::{TestWindow, drag_column_edge},
+        },
     };
 
     fn page<R>(
@@ -615,6 +677,180 @@ mod tests {
         test.update(cx, |window, _| {
             assert_eq!(window.find(("network", 1_usize)).selected(), Some(true));
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_network_without_an_address_is_selected_until_the_next_scan(cx: &mut TestAppContext) {
+        // The networks differ only in their signal.
+        let mut neighbors = demo::crowd_of_networks(4);
+        for (network, rssi) in neighbors.iter_mut().zip([-80, -70, -60, -50]) {
+            (network.ssid, network.bssid, network.rssi) = (None, None, rssi);
+        }
+        let selected = neighbors[2].clone();
+        let engine = DemoEngine {
+            neighbors,
+            access: LocationAccess::Denied,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Wifi, engine);
+        // Returns the network of the table and the network of the chart.
+        let selection = |cx: &mut TestAppContext| {
+            page(&test, cx, |page, cx| {
+                let row = page.table.read(cx).selected_row();
+                (row.map(|row| page.rows[row].clone()), page.selected.clone())
+            })
+        };
+        let both = (Some(selected.clone()), Some(selected.clone()));
+        let row = page(&test, cx, |page, _| {
+            page.rows.iter().position(|row| *row == selected).unwrap()
+        });
+        test.update(cx, |window, cx| window.click(("network", row), cx));
+        assert_eq!(selection(cx), both);
+        for column in ["Signal", "Channel", "Name"] {
+            test.update(cx, |window, cx| window.click(column, cx));
+            assert_eq!(selection(cx), both, "{column}");
+        }
+        test.update(cx, |window, cx| window.press("cmd-f", cx));
+        test.update(cx, |window, cx| window.input("wpa3", cx));
+        assert_eq!(selection(cx), both);
+
+        test.update(cx, |window, cx| window.press("cmd-r", cx));
+        assert_eq!(scans(&test), 2);
+        assert_eq!(selection(cx), (None, None));
+    }
+
+    /// Returns the selected row, the position of the rows, and the widths of the
+    /// columns.
+    fn view(test: &TestWindow, cx: &mut TestAppContext) -> (usize, Pixels, Vec<Pixels>) {
+        test.update(cx, |_, _| ());
+        page(test, cx, |page, cx| {
+            let table = page.table.read(cx);
+            let offset = table.vertical_scroll_handle.0.borrow().base_handle.offset();
+            let widths = (0..).map_while(|column| table.col_width(column));
+            (table.selected_row().unwrap(), offset.y, widths.collect())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_keeps_the_view_of_the_list(cx: &mut TestAppContext) {
+        let engine = DemoEngine {
+            neighbors: demo::crowd_of_networks(200),
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Wifi, engine);
+        test.update(cx, |window, cx| window.click("Name", cx));
+        test.update(cx, |window, cx| window.click(("network", 3_usize), cx));
+        test.update(cx, |window, cx| {
+            drag_column_edge(window, 2, px(30.), cx);
+        });
+        test.update(cx, |window, cx| {
+            let delta = ScrollDelta::Pixels(point(px(0.), px(-640.)));
+            window.scroll("table-inner", delta, cx);
+        });
+        let before = view(&test, cx);
+        assert_eq!((before.0, before.1, before.2[2]), (3, px(-640.), px(106.)));
+        let first = page(&test, cx, |page, _| page.rows[0].ssid.clone());
+        test.update(cx, |window, cx| window.press("cmd-r", cx));
+        assert_eq!(scans(&test), 2);
+        assert_eq!(view(&test, cx), before);
+        assert_eq!(page(&test, cx, |page, _| page.rows[0].ssid.clone()), first);
+
+        // Another order moves the selected network, but not the columns.
+        let selected = page(&test, cx, |page, _| page.selected.clone().unwrap());
+        test.update(cx, |window, cx| window.click("Name", cx));
+        let after = view(&test, cx);
+        assert_eq!((after.1, &after.2), (before.1, &before.2));
+        page(&test, cx, |page, _| {
+            assert_eq!(page.rows[after.0], selected)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_keyboard_changes_the_order(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        test.update(cx, |window, cx| {
+            let header = window.find("Signal");
+            assert_eq!(header.label(), Some("Sort by Signal, now descending"));
+            assert_eq!(header.role(), Some(Role::Button));
+            // The first column follows the table.
+            window.press("tab", cx);
+            assert_eq!(window.find("Name").focused(), Some(true));
+            window.press("enter", cx);
+        });
+        test.update(cx, |window, cx| {
+            let label = |window: &Window| window.find("Name").label().map(str::to_owned);
+            assert_eq!(
+                label(window).as_deref(),
+                Some("Sort by Name, now ascending")
+            );
+            window.press("space", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                label(window).as_deref(),
+                Some("Sort by Name, now descending")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_escape_key_removes_the_selection(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        for (key, row) in [("j", 0), ("j", 1), ("k", 0), ("cmd-down", 14), ("home", 0)] {
+            test.update(cx, |window, cx| window.press(key, cx));
+            assert_eq!(view(&test, cx).0, row, "{key}");
+        }
+        test.update(cx, |window, cx| window.press("escape", cx));
+        assert_eq!(page(&test, cx, |page, _| page.selected.clone()), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_escape_key_removes_the_selection_of_a_hidden_network(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        test.update(cx, |window, cx| window.click(("network", 0_usize), cx));
+        let selected = |cx: &mut TestAppContext| page(&test, cx, |page, _| page.selected.clone());
+        let network = selected(cx).unwrap();
+        test.update(cx, |window, cx| window.press("cmd-f", cx));
+        test.update(cx, |window, cx| window.input("yuzu", cx));
+        assert!(!page(&test, cx, |page, _| page.rows.contains(&network)));
+        // The key removes nothing while the search field has the focus.
+        test.update(cx, |window, cx| window.press("escape", cx));
+        assert_eq!(selected(cx), Some(network));
+
+        let focus = page(&test, cx, |page, cx| page.focus_handle(cx));
+        test.update(cx, |window, cx| focus.focus(window, cx));
+        test.update(cx, |window, cx| window.press("escape", cx));
+        assert_eq!(selected(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_selected_row_is_visible_in_a_small_window(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        cx.simulate_window_resize(test.window, size(px(960.), px(600.)));
+        for (key, row) in [("end", 14_usize), ("home", 0)] {
+            test.update(cx, |window, cx| window.press(key, cx));
+            test.update(cx, |window, _| {
+                let row = window.find(("network", row)).bounds();
+                assert!(row.top() >= px(0.) && row.bottom() <= px(600.), "{row:?}");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_of_a_row_copies_the_bssid(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        test.update(cx, |window, cx| {
+            let row = window.find(("network", 1_usize));
+            assert_eq!(row.role(), Some(Role::Row));
+            let label = row.label().unwrap();
+            assert!(label.contains(" dBm, ") && label.contains("security: "));
+            window.right_click(("network", 1_usize), cx);
+        });
+        test.update(cx, |window, cx| {
+            window.press("down", cx);
+            window.press("enter", cx);
+        });
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some("24:5a:4c:10:20:31"));
     }
 
     #[gpui_kit::test]

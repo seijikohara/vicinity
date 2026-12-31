@@ -1,11 +1,12 @@
 //! The window with the title bar, the sidebar, and a page.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
-    component::{ActiveTheme as _, h_flex, input::InputState, v_flex},
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _, Subscription, Window,
+    base::actions::Confirm,
+    component::{ActiveTheme as _, WindowExt as _, h_flex, input::InputState, v_flex},
     div,
     prelude::FluentBuilder as _,
 };
@@ -16,13 +17,14 @@ use super::{
     elements::copy,
     notices,
     pages::{DevicesPage, DiagnosisPage, InterfacesPage, WifiPage},
+    repeats::ignore_foreign_repeats,
 };
 use crate::{
     actions::{
-        About, CloseWindow, CopyReport, ExportDevices, Find, LargerText, MarkAllKnown, Minimize,
-        Quit, Refresh, ResetTextSize, SelectRange, ShowCommands, ShowDevices, ShowDiagnosis,
-        ShowInterfaces, ShowSettings, ShowWifi, SmallerText, StopScan, TogglePause, ToggleSidebar,
-        WINDOW_CONTEXT, Zoom,
+        About, CloseWindow, CopyReport, ExportDevices, Find, LargerText, MENU_BUTTON_CONTEXT,
+        MarkAllKnown, Minimize, Quit, Refresh, ResetTextSize, SelectRange, ShowCommands,
+        ShowDevices, ShowDiagnosis, ShowInterfaces, ShowSettings, ShowWifi, SmallerText, StopScan,
+        TogglePause, ToggleSidebar, WINDOW_CONTEXT, Zoom,
     },
     engine::Engine,
     model::{Connection, Devices, DevicesEvent, Interfaces, SpeedMeter, Storage, Wifi, report},
@@ -32,6 +34,10 @@ use crate::{
 
 /// The suggested name of the exported file.
 const EXPORT_NAME: &str = "Devices.csv";
+
+/// The time after which a closed dialog has returned the focus. GPUI Kit needs
+/// 250 milliseconds.
+const DIALOG_EXIT: Duration = Duration::from_millis(300);
 
 /// A page of the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,6 +53,8 @@ pub enum Page {
 pub struct Shell {
     focus: FocusHandle,
     page: Page,
+    /// The number of the pages that the window showed.
+    visits: usize,
     pub(super) connection: Entity<Connection>,
     pub(super) devices: Entity<Devices>,
     pub(super) wifi: Entity<Wifi>,
@@ -84,6 +92,7 @@ impl Shell {
                 theme::apply(window.appearance(), cx);
             }),
             cx.observe_global::<Settings>(|_, cx| cx.notify()),
+            cx.on_focus_lost(window, Self::keep_focus),
             cx.observe(&connection, |_, _, cx| cx.notify()),
             cx.observe(&devices, |_, _, cx| cx.notify()),
             cx.observe(&wifi, |_, _, cx| cx.notify()),
@@ -104,6 +113,7 @@ impl Shell {
         Self {
             focus,
             page: Page::default(),
+            visits: 0,
             diagnosis_page: cx.new(|cx| DiagnosisPage::new(connection.clone(), speed.clone(), cx)),
             devices_page: cx.new(|cx| DevicesPage::new(devices.clone(), window, cx)),
             wifi_page: cx.new(|cx| WifiPage::new(wifi.clone(), window, cx)),
@@ -138,9 +148,15 @@ impl Shell {
         self.page
     }
 
+    /// Returns a number that changes with each visit of a page.
+    pub(super) fn visits(&self) -> usize {
+        self.visits
+    }
+
     /// Shows a page.
     pub fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
+        self.visits += 1;
         self.wifi
             .update(cx, |wifi, cx| wifi.set_visible(page == Page::Wifi, cx));
         self.update_interfaces(window, cx);
@@ -172,6 +188,28 @@ impl Shell {
     #[cfg(test)]
     pub(super) fn wifi_page(&self) -> &Entity<WifiPage> {
         &self.wifi_page
+    }
+
+    /// Moves the focus to the page after the focused element disappeared. The keys
+    /// of the app work only while an element of the window has the focus.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_some() {
+            self.page_focus(cx).focus(window, cx);
+            return;
+        }
+        // A dialog that closes returns the focus itself. The element that opened the
+        // dialog can be gone, as the button that forgets a device is after its use.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(DIALOG_EXIT).await;
+            // The window can be closed.
+            let _ = this.update_in(cx, |this, window, cx| {
+                let focused = window.focused(cx);
+                if !focused.is_some_and(|focused| focused.is_rendered(window)) {
+                    this.page_focus(cx).focus(window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn page_focus(&self, cx: &App) -> FocusHandle {
@@ -323,6 +361,31 @@ impl Shell {
     }
 }
 
+/// Ignores the repetitions of a key that clicks a button.
+///
+/// A key can close a menu before the user releases the key. The repetitions must
+/// not click the button that then receives the focus.
+fn ignore_held_click(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let is_click = matches!(event.keystroke.key.as_str(), "enter" | "space");
+    // The keys repeat their character in a text field.
+    if event.is_held && is_click && !window.has_focused_input(cx) {
+        window.prevent_default();
+    }
+}
+
+/// Opens the menu of the button with the keyboard focus.
+fn open_menu(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let is_click = matches!(event.keystroke.key.as_str(), "enter" | "space");
+    let contexts = window.context_stack();
+    let is_menu_button = contexts
+        .last()
+        .is_some_and(|context| context.contains(MENU_BUTTON_CONTEXT));
+    let is_first = !event.is_held && !event.keystroke.modifiers.modified();
+    if is_click && is_first && is_menu_button {
+        window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -330,9 +393,12 @@ impl Render for Shell {
             .id("window")
             .key_context(WINDOW_CONTEXT)
             .track_focus(&self.focus)
+            .capture_key_down(ignore_held_click)
+            .on_key_down(open_menu)
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground);
+        let content = ignore_foreign_repeats(content);
         let content = Self::add_app_commands(content, cx);
         let content = Self::add_page_commands(content, cx);
         let shows_sidebar = !Settings::get(cx).hides_sidebar;
@@ -351,7 +417,10 @@ impl Render for Shell {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+    use gpui_kit::{
+        TestAppContext,
+        test::{TestQueryExt as _, TestWindowExt as _},
+    };
 
     use super::*;
     use crate::{actions::WEBSITE, demo::DemoEngine, ui::testing::TestWindow};
@@ -390,6 +459,106 @@ mod tests {
             assert!(window.try_find(("network", 1_usize)).is_some());
             assert!(window.try_find(("network", 2_usize)).is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_held_key_chooses_only_one_command(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Devices, DemoEngine::default());
+        let devices = cx.update(|cx| test.shell.read(cx).devices().clone());
+        let range = cx.update(|cx| devices.read(cx).range());
+        for (search, key) in [("select range", "enter"), ("about", "enter")] {
+            test.update(cx, |window, cx| window.press("cmd-k", cx));
+            test.update(cx, |window, cx| window.input(search, cx));
+            test.hold(cx, key);
+            // The command opened a dialog. The key did not close it.
+            assert!(
+                test.update(cx, |window, cx| window.has_active_dialog(cx)),
+                "{search}"
+            );
+            assert_eq!(cx.update(|cx| devices.read(cx).range()), range);
+            test.update(cx, |window, cx| window.press("escape", cx));
+            assert!(!test.update(cx, |window, cx| window.has_active_dialog(cx)));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_held_key_types_nothing_into_the_next_field(cx: &mut TestAppContext) {
+        for (key, repeated) in [
+            ("cmd-f", "cmd-f"),
+            ("cmd-f", "f"),
+            ("cmd-k", "cmd-k"),
+            ("cmd-k", "k"),
+            ("cmd-,", "cmd-,"),
+            ("cmd-,", ","),
+        ] {
+            let test = TestWindow::open(cx, Page::Devices, DemoEngine::default());
+            test.hold_with(cx, key, repeated);
+            let text = test.update(cx, |window, cx| {
+                window.focused_input(cx).map(|input| input.value(cx))
+            });
+            assert_eq!(text.as_deref(), Some(""), "{key}, {repeated}");
+            // A key that the user presses in the field still repeats.
+            test.hold(cx, "f");
+            let text = test.update(cx, |window, cx| {
+                window.focused_input(cx).map(|input| input.value(cx))
+            });
+            assert_eq!(text.as_deref(), Some("fff"), "{key}, {repeated}");
+            // One dialog is open at most.
+            test.update(cx, |window, cx| window.press("cmd-a", cx));
+            test.update(cx, |window, cx| window.press("backspace", cx));
+            test.update(cx, |window, cx| window.press("escape", cx));
+            assert!(
+                !test.update(cx, |window, cx| window.has_active_dialog(cx)),
+                "{key}, {repeated}"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_held_key_does_not_open_a_menu_again(cx: &mut TestAppContext) {
+        for key in ["enter", "space"] {
+            let test = TestWindow::open(cx, Page::Devices, DemoEngine::default());
+            let items = |cx: &mut TestAppContext| {
+                test.update(cx, |window, _| {
+                    window.find_all_by_role(gpui_kit::Role::MenuItem).len()
+                })
+            };
+            test.focus(cx, "sort");
+            assert_eq!(items(cx), 0);
+            test.update(cx, |window, cx| window.press(key, cx));
+            assert!(items(cx) > 0);
+            test.update(cx, |window, cx| window.press("down", cx));
+            test.hold(cx, key);
+            assert_eq!(items(cx), 0, "{key}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_work_after_a_button_disappears(cx: &mut TestAppContext) {
+        for id in ["mark-known", "show-new", "check-ports", "close-details"] {
+            let test = TestWindow::open(cx, Page::Devices, DemoEngine::default());
+            test.update(cx, |window, cx| window.press("down", cx));
+            test.focus(cx, id);
+            test.update(cx, |window, cx| window.press("enter", cx));
+            test.update(cx, |window, cx| window.press("cmd-1", cx));
+            assert_eq!(page(&test, cx), Page::Diagnosis, "{id}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_work_after_the_user_forgets_a_device(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Devices, DemoEngine::default());
+        test.update(cx, |window, cx| window.press("down", cx));
+        test.focus(cx, "forget");
+        test.update(cx, |window, cx| window.press("enter", cx));
+        // The Tab key moves the focus from “Cancel” to “Forget”.
+        test.update(cx, |window, cx| window.press("tab", cx));
+        test.update(cx, |window, cx| window.press("enter", cx));
+        cx.executor().advance_clock(2 * DIALOG_EXIT);
+        cx.run_until_parked();
+        test.update(cx, |window, _| assert!(window.try_find("forget").is_none()));
+        test.update(cx, |window, cx| window.press("cmd-1", cx));
+        assert_eq!(page(&test, cx), Page::Diagnosis);
     }
 
     #[gpui_kit::test]

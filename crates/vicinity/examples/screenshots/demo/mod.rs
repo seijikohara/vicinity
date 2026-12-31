@@ -41,9 +41,11 @@ use vicinity_macos::{
     wifi::WifiState,
 };
 
+mod crowd;
 mod devices;
 mod interfaces;
 
+pub use crowd::{crowd_of_devices, crowd_of_networks};
 pub use devices::{devices, file_server, inventory, new_devices, present_devices};
 pub use interfaces::{interface_configuration, interface_reading, problem_reading};
 
@@ -390,6 +392,8 @@ pub struct DemoEngine {
     pub speed: Option<Speed>,
     /// More devices that a scan finds.
     pub visitors: Vec<Device>,
+    /// More networks that a scan of the Wi-Fi finds.
+    pub neighbors: Vec<WifiNetwork>,
     /// Creates the interfaces from the start and the number of the reading.
     pub interfaces: fn(Instant, u32) -> InterfaceReading,
     /// The time of the first reading of the interfaces.
@@ -465,6 +469,7 @@ impl Default for DemoEngine {
             calls: Arc::default(),
             speed: Some(speed()),
             visitors: Vec::new(),
+            neighbors: Vec::new(),
             interfaces: interface_reading,
             start: Instant::now(),
             round: AtomicU32::new(0),
@@ -644,7 +649,11 @@ impl Engine for DemoEngine {
             WifiState::Missing => Err(Error::NoWifi),
             WifiState::Off => Err(Error::WifiOff),
             _ if self.fails => Err(Error::WifiScan("busy".into())),
-            _ => Ok(networks(self.access == LocationAccess::Allowed)),
+            _ => {
+                let mut networks = networks(self.access == LocationAccess::Allowed);
+                networks.extend(self.neighbors.iter().cloned());
+                Ok(networks)
+            }
         }
     }
 
