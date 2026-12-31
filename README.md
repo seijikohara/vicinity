@@ -32,13 +32,14 @@ It is a native app, written in Rust. [GPUI](https://gpui.rs) draws the window on
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 14 or later.
-Vicinity does not support Macs with an Intel processor.
-Development and tests use macOS 26. Earlier versions are untested.
+| Requirement | Value |
+| --- | --- |
+| Mac | Apple silicon. Vicinity does not support an Intel processor. |
+| macOS | 14 or later. Development and tests use macOS 26, and earlier versions are untested. |
 
 ### Install with Homebrew
 
-1. Run this command:
+1. Run the command:
 
    ```sh
    brew install --cask seijikohara/tap/vicinity
@@ -47,69 +48,78 @@ Development and tests use macOS 26. Earlier versions are untested.
 2. [Approve the app](#approve-the-app).
 3. [Allow the local network](#allow-the-local-network).
 
-To update the app, run `brew upgrade --cask vicinity`.
-The cask contains a new release within one day.
+| Task | Command |
+| --- | --- |
+| Update the app | `brew upgrade --cask vicinity` |
+| Remove the app | `brew uninstall --cask vicinity` |
+| Remove the app, your settings, and the records of your devices | `brew uninstall --zap --cask vicinity` |
+| Install the nightly build | `brew install --cask seijikohara/tap/vicinity@nightly` |
+| Update the nightly build | `brew upgrade --cask vicinity@nightly` |
 
-To remove the app, run `brew uninstall --cask vicinity`.
-With the option `--zap`, Homebrew also removes your settings and the records of your devices.
-
-For the nightly build, use the cask `seijikohara/tap/vicinity@nightly` instead.
-It contains the latest commit of the `develop` branch.
-A nightly build has no version for Homebrew, so `brew upgrade` skips it unless you name the cask.
-You can install only one of the two casks.
+- **Release:** The cask contains a new release within one day.
+- **Nightly build:** The build contains the latest commit of the `develop` branch. `brew upgrade` skips the build unless you name the cask, because the build has no version.
+- **One cask:** You can install only one of the two casks at the same time.
 
 ### Install without Homebrew
 
-1. Download one of these builds:
+1. Download a build:
 
    | Build | Content | Download |
    | --- | --- | --- |
    | Release | The latest release, from the `main` branch | [`Vicinity-arm64.zip`](https://github.com/seijikohara/vicinity/releases/latest/download/Vicinity-arm64.zip) |
    | Nightly | The latest commit of the `develop` branch | [`Vicinity-nightly-arm64.zip`](https://github.com/seijikohara/vicinity/releases/download/nightly/Vicinity-nightly-arm64.zip) |
 
-2. Open the archive, and move **Vicinity** to the **Applications** folder.
-3. [Approve the app](#approve-the-app).
-4. [Allow the local network](#allow-the-local-network).
+2. Open the archive.
+3. Move **Vicinity** to the **Applications** folder.
+4. [Approve the app](#approve-the-app).
+5. [Allow the local network](#allow-the-local-network).
 
-To update the app, repeat these steps. Vicinity does not update itself.
+> [!NOTE]
+> Vicinity does not update itself. To update the app, repeat the steps.
 
 ### Approve the app
 
-Apple has not notarized Vicinity, so macOS blocks the first start.
-Notarization needs a paid Apple Developer account, which this project does not have.
-Approve the app only if you trust this repository:
+macOS blocks the first start of Vicinity, because Apple has not notarized the app.
 
-1. Open **Vicinity**. In the warning, select **Done**, not **Move to Trash**.
-2. Open **System Settings**, and select **Privacy & Security**.
-3. Scroll down to **Security**, and select **Open Anyway** next to the message about Vicinity. The button disappears about one hour after step 1.
-4. Enter your login password.
+- **Reason:** The notarization needs a paid Apple Developer account, which the project does not have.
+- **Repetition:** macOS asks again after each update, because macOS cannot recognize two builds as the same app.
 
-macOS asks again after each update, because it cannot recognize two builds as the same app.
-[Apple describes these steps](https://support.apple.com/en-us/102445) in more detail.
+> [!IMPORTANT]
+> Approve the app only if you trust the repository.
+
+1. Open **Vicinity**. macOS shows a warning.
+2. In the warning, select **Done**, not **Move to Trash**.
+3. Open **System Settings** > **Privacy & Security**.
+4. Under **Security**, select **Open Anyway** next to the message about Vicinity. The button disappears about one hour after step 1.
+5. Enter your login password.
+
+Apple describes the steps in [Safely open apps on your Mac](https://support.apple.com/en-us/102445).
 
 ### Allow the local network
 
-Since macOS 15, an app needs a permission to reach the devices on your network.
-macOS asks for it when Vicinity starts to measure the connection. Select **Allow**.
+macOS 15 and later protect the devices on your network, so Vicinity needs one permission:
 
-Without the permission, Vicinity cannot measure your router and cannot find devices.
-The page **Wi-Fi** and the measurements of the Internet still work.
+1. Open **Vicinity**. macOS asks for the permission when Vicinity starts to measure the connection.
+2. Select **Allow**.
 
-A second permission is optional. macOS shows the names of Wi-Fi networks only to apps that can use your location.
-Vicinity asks for this permission only after you select **Allow…** on the page **Wi-Fi**.
-The user guide explains [both permissions](docs/guide.md#change-the-permissions) and how to change them.
+| Permission | Effect without the permission |
+| --- | --- |
+| Local network | Vicinity cannot measure your router and cannot find devices. The page **Wi-Fi** and the measurements of the Internet still work. |
+| Location (optional) | Vicinity cannot show the names of Wi-Fi networks, because macOS shows the names only to apps that can use your location. Vicinity asks for the permission only after you select **Allow…** on the page **Wi-Fi**. |
+
+The user guide explains how to [change the permissions](docs/guide.md#change-the-permissions).
 
 ### Verify the download
 
 GitHub signs a record of the origin of each build.
-To make sure that this repository produced your download, run this command before you open the archive:
+Before you open the archive, run the command to make sure that the repository produced your download:
 
 ```sh
 gh attestation verify Vicinity-arm64.zip --repo seijikohara/vicinity
 ```
 
-For the nightly build, use the name of its archive.
-If the command reports an error, delete the archive and download it again.
+- **Nightly build:** Use the name of the nightly archive, `Vicinity-nightly-arm64.zip`.
+- **Error:** If the command reports an error, delete the archive, and download the archive again.
 
 ## First steps
 
@@ -183,8 +193,6 @@ Vicinity is an independent project. It contains no code from these products.
 
 ## License
 
-Vicinity uses the [MIT license](LICENSE).
-The app bundle contains the licenses of all dependencies in `Contents/Resources/ThirdPartyLicenses.txt`.
-
-The names of the manufacturers come from the public registries of the [IEEE Registration Authority](https://standards.ieee.org/products-programs/regauth/).
-The app contains a shortened copy, so it does not contact the IEEE.
+- **Vicinity:** [MIT license](LICENSE)
+- **Dependencies:** The app contains the licenses in `Contents/Resources/ThirdPartyLicenses.txt`.
+- **Names of the manufacturers:** The names come from the public registries of the [IEEE Registration Authority](https://standards.ieee.org/products-programs/regauth/). The app contains a shortened copy, so Vicinity does not contact the IEEE.
