@@ -454,6 +454,7 @@ fn methods(device: &Device) -> Vec<&'static str> {
         (!device.services.is_empty(), "Bonjour"),
         (device.upnp_kind.is_some(), "UPnP"),
         (device.has_netbios, "NetBIOS"),
+        (device.has_ws_discovery, "WS-Discovery"),
     ]
     .into_iter()
     .filter_map(|(applies, name)| applies.then_some(name))
@@ -608,6 +609,11 @@ fn render_history(record: &DeviceRecord, events: &[Event], cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use vicinity_core::{
+        device::{DeviceCollector, Observation},
+        protocol::ws_discovery::DeviceDescription,
+    };
+
     use super::*;
     use crate::demo;
 
@@ -621,6 +627,16 @@ mod tests {
             describe(&change),
             "Changed its address from 192.168.4.2 to 192.168.4.9, 192.168.4.10"
         );
+    }
+
+    #[test]
+    fn names_the_method_of_a_windows_computer() {
+        let mut collector = DeviceCollector::default();
+        collector.observe(Observation::WsDiscovery {
+            address: [192, 168, 4, 2].into(),
+            description: DeviceDescription::default(),
+        });
+        assert_eq!(methods(&collector.devices()[0]), ["WS-Discovery"]);
     }
 
     #[test]
