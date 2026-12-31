@@ -31,6 +31,7 @@ use vicinity_core::{
 
 use crate::{
     Control, Error,
+    monitor::continuous_time,
     ports::{COMPARISON_INTERVAL, SelectedDevice, open_socket},
     web::{LARGEST_PAGE, host},
 };
@@ -87,7 +88,7 @@ pub fn identify_services(
     mut on_result: impl FnMut(u16, Identification),
 ) -> Result<(), Error> {
     device.compare(control)?;
-    let compared_at = Mutex::new(Instant::now());
+    let compared_at = Mutex::new(continuous_time());
     let failure = Mutex::new(None);
     let next = AtomicUsize::new(0);
     let client = Client::new(TIMES)?;
@@ -95,9 +96,10 @@ pub fn identify_services(
     let compare = || {
         let mut compared_at = compared_at.lock().unwrap_or_else(PoisonError::into_inner);
         let mut failure = failure.lock().unwrap_or_else(PoisonError::into_inner);
-        if failure.is_none() && compared_at.elapsed() >= COMPARISON_INTERVAL {
+        let time = continuous_time().saturating_sub(*compared_at);
+        if failure.is_none() && time >= COMPARISON_INTERVAL {
             *failure = device.compare_again(control).err();
-            *compared_at = Instant::now();
+            *compared_at = continuous_time();
         }
         failure.is_none()
     };

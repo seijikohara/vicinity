@@ -21,6 +21,7 @@ use crate::{
     Control, Error,
     configuration::configuration,
     echo::EchoSocket,
+    monitor::continuous_time,
     neighbors::neighbors,
     socket::{bind_to_interface, socket_address, wait_until_writable},
 };
@@ -30,7 +31,8 @@ const OWNER_TIMEOUT: Duration = Duration::from_secs(1);
 /// The time between two looks at the address table.
 const OWNER_INTERVAL: Duration = Duration::from_millis(50);
 /// The time after which a long operation compares the device again. The router can
-/// give the address to another device during the operation.
+/// give the address to another device during the operation. The time includes the
+/// sleep of this Mac, which can wake up in another network.
 pub(crate) const COMPARISON_INTERVAL: Duration = Duration::from_mins(1);
 /// The longest time until the check notices a cancellation.
 const LONGEST_WAIT: Duration = Duration::from_millis(100);
@@ -181,6 +183,8 @@ struct Check<'a> {
     open: Vec<Port>,
     longest_timeout: Duration,
     connect: Connect,
+    /// The clock for the comparison, which also runs while this Mac is asleep.
+    clock: fn() -> Duration,
     on_event: &'a mut dyn FnMut(PortEvent),
 }
 
@@ -215,6 +219,7 @@ impl<'a> Check<'a> {
             open: Vec::new(),
             longest_timeout: LONGEST_TIMEOUT,
             connect: Socket::connect,
+            clock: continuous_time,
             on_event,
         }
     }
@@ -227,7 +232,7 @@ impl<'a> Check<'a> {
         control: &Control,
         mut compare: impl FnMut() -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let mut compared_at = Instant::now();
+        let mut compared_at = (self.clock)();
         loop {
             if control.is_canceled() {
                 return Err(Error::Canceled);
@@ -242,12 +247,12 @@ impl<'a> Check<'a> {
                     Err(error) => error,
                 });
             }
-            let is_due = compared_at.elapsed() >= interval;
+            let is_due = (self.clock)().saturating_sub(compared_at) >= interval;
             // The comparison can take a second, which must not look like the
             // response time of a port. All connections therefore end before it.
             if is_due && self.attempts.is_empty() {
                 compare()?;
-                compared_at = Instant::now();
+                compared_at = (self.clock)();
                 self.launch(device)?;
             } else if !is_due && !is_lost {
                 self.launch(device)?;
@@ -496,6 +501,7 @@ mod tests {
         cell::Cell,
         io::{Read as _, Write as _},
         net::{Ipv4Addr, TcpListener, TcpStream},
+        sync::atomic::{AtomicU64, Ordering},
     };
 
     use super::*;
@@ -688,6 +694,29 @@ mod tests {
         last.write_all(b"x").unwrap();
         // The other connections ended with a reset.
         assert_eq!(server.join().unwrap(), SHOWN_PORTS);
+    }
+
+    /// Returns a time after some more hours of sleep.
+    fn time_after_sleep() -> Duration {
+        static HOURS: AtomicU64 = AtomicU64::new(0);
+        Duration::from_hours(HOURS.fetch_add(1, Ordering::Relaxed))
+    }
+
+    #[test]
+    fn compares_the_device_again_after_a_sleep() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ports = [port_of(&listener); 100];
+        let mut ignore = |_| {};
+        let mut check = Check::new(&ports, 0, &mut ignore);
+        check.clock = time_after_sleep;
+        let result = check.run(
+            &this_mac(),
+            COMPARISON_INTERVAL,
+            &Control::default(),
+            || Err(Error::NetworkChanged),
+        );
+        assert!(matches!(result, Err(Error::NetworkChanged)), "{result:?}");
+        assert_eq!(check.launched, 0);
     }
 
     #[test]
