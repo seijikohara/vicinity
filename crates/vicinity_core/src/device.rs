@@ -12,7 +12,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     MacAddress,
     classification::{Classification, DeviceKind, classify},
-    protocol::{mdns::BonjourHost, netbios::NodeStatus, ssdp::UpnpDescription},
+    protocol::{
+        mdns::BonjourHost,
+        netbios::NodeStatus,
+        ssdp::UpnpDescription,
+        ws_discovery::{DeviceDescription, DeviceType},
+    },
     vendor::vendor,
 };
 
@@ -109,6 +114,10 @@ pub struct Device {
     pub upnp_kind: Option<String>,
     /// Whether the device answered as a Windows computer or a file server.
     pub has_netbios: bool,
+    /// Whether the device answered through WS-Discovery.
+    pub has_ws_discovery: bool,
+    /// The known types that the device announces through WS-Discovery.
+    pub ws_discovery_types: Vec<DeviceType>,
     /// The time until the latest answer.
     pub latency: Option<Duration>,
     /// Whether the device itself sent an answer or an announcement. The address
@@ -138,6 +147,8 @@ impl Device {
             services: Vec::new(),
             upnp_kind: None,
             has_netbios: false,
+            has_ws_discovery: false,
+            ws_discovery_types: Vec::new(),
             latency: None,
             has_answered: false,
             is_asked_over_ipv6: false,
@@ -192,6 +203,8 @@ impl Device {
         fill(&mut self.latency, other.latency);
         self.add_services(&other.services);
         self.has_netbios |= other.has_netbios;
+        self.has_ws_discovery |= other.has_ws_discovery;
+        self.add_ws_discovery_types(&other.ws_discovery_types);
         self.has_answered |= other.has_answered;
         self.is_asked_over_ipv6 |= other.is_asked_over_ipv6;
         self.is_router |= other.is_router;
@@ -208,6 +221,14 @@ impl Device {
         for service in services {
             if !self.services.contains(service) {
                 self.services.push(service.clone());
+            }
+        }
+    }
+
+    fn add_ws_discovery_types(&mut self, types: &[DeviceType]) {
+        for kind in types {
+            if let Err(index) = self.ws_discovery_types.binary_search(kind) {
+                self.ws_discovery_types.insert(index, *kind);
             }
         }
     }
@@ -242,6 +263,13 @@ pub enum Observation {
         address: IpAddr,
         /// The names.
         status: NodeStatus,
+    },
+    /// The device answered through WS-Discovery.
+    WsDiscovery {
+        /// The address of the device.
+        address: IpAddr,
+        /// The description. A device can announce only its types.
+        description: DeviceDescription,
     },
     /// The name server of the local network knows a name for the address.
     ReverseName {
@@ -302,6 +330,7 @@ impl DeviceCollector {
             Observation::Echo { address, .. }
             | Observation::Upnp { address, .. }
             | Observation::NetBios { address, .. }
+            | Observation::WsDiscovery { address, .. }
             | Observation::ReverseName { address, .. }
             | Observation::Router(address) => self.find(*address, None),
             Observation::AskedOverIpv6(address) => self.find((*address).into(), None),
@@ -396,6 +425,7 @@ fn apply(device: &mut Device, observation: Observation) {
         | Observation::Bonjour(_)
         | Observation::Upnp { .. }
         | Observation::NetBios { .. }
+        | Observation::WsDiscovery { .. }
         | Observation::ThisMac { .. } => true,
         Observation::Neighbor(_)
         | Observation::AskedOverIpv6(_)
@@ -422,6 +452,18 @@ fn apply(device: &mut Device, observation: Observation) {
         Observation::NetBios { status, .. } => {
             device.has_netbios = true;
             device.host_name = device.host_name.take().or(Some(status.name));
+        }
+        Observation::WsDiscovery { description, .. } => {
+            device.has_ws_discovery = true;
+            device.add_ws_discovery_types(&description.types);
+            let computer_name = description.computer_name;
+            device.host_name = device.host_name.take().or(computer_name.clone());
+            // The name server can know an automatic name instead of the name of
+            // the computer, so the name for the user also has the value.
+            let name = computer_name.or(description.name);
+            device.name = device.name.take().or(name);
+            device.model = device.model.take().or(description.model);
+            device.manufacturer = device.manufacturer.take().or(description.manufacturer);
         }
         Observation::ReverseName { name, .. } => {
             let label = name.split('.').next().unwrap_or(&name).to_owned();
@@ -570,6 +612,80 @@ mod tests {
     }
 
     #[test]
+    fn combines_the_descriptions_of_ws_discovery() {
+        let description = |description| Observation::WsDiscovery {
+            address: address(9),
+            description,
+        };
+        let types = |types: &[DeviceType]| {
+            description(DeviceDescription {
+                types: types.to_vec(),
+                ..DeviceDescription::default()
+            })
+        };
+        let printer = description(DeviceDescription {
+            name: Some("EPSON ET-2850 Series".into()),
+            manufacturer: Some("EPSON".into()),
+            model: Some("ET-2850 Series".into()),
+            ..DeviceDescription::default()
+        });
+        let devices = collect([
+            types(&[DeviceType::Scanner]),
+            types(&[DeviceType::Printer, DeviceType::Scanner]),
+            printer,
+        ]);
+        assert_eq!(devices.len(), 1);
+        assert!(devices[0].has_ws_discovery);
+        assert_eq!(
+            devices[0].ws_discovery_types,
+            [DeviceType::Printer, DeviceType::Scanner]
+        );
+        assert_eq!(devices[0].name.as_deref(), Some("EPSON ET-2850 Series"));
+        assert_eq!(devices[0].manufacturer.as_deref(), Some("EPSON"));
+        assert_eq!(devices[0].model.as_deref(), Some("ET-2850 Series"));
+
+        // The name server often knows only an automatic name.
+        let computer = description(DeviceDescription {
+            types: vec![DeviceType::Computer],
+            computer_name: Some("STUDIO-PC".into()),
+            ..DeviceDescription::default()
+        });
+        let devices = collect([
+            Observation::ReverseName {
+                address: address(9),
+                name: "dhcp-9.example.com".into(),
+            },
+            computer.clone(),
+        ]);
+        assert_eq!(devices[0].label(), "STUDIO-PC");
+        assert_eq!(devices[0].host_name.as_deref(), Some("dhcp-9"));
+        let devices = collect([computer]);
+        assert_eq!(devices[0].host_name.as_deref(), Some("STUDIO-PC"));
+    }
+
+    #[test]
+    fn keeps_the_types_of_merged_devices() {
+        let answer = |address, kind| Observation::WsDiscovery {
+            address,
+            description: DeviceDescription {
+                types: vec![kind],
+                ..DeviceDescription::default()
+            },
+        };
+        let devices = collect([
+            answer(address(9), DeviceType::Scanner),
+            answer(ipv6(), DeviceType::Printer),
+            neighbor(address(9), MAC),
+            neighbor(ipv6(), MAC),
+        ]);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(
+            devices[0].ws_discovery_types,
+            [DeviceType::Printer, DeviceType::Scanner]
+        );
+    }
+
+    #[test]
     fn distinguishes_answers_from_entries_of_a_table() {
         let has_answered = |observations: Vec<Observation>| collect(observations)[0].has_answered;
         let address = address(9);
@@ -602,6 +718,10 @@ mod tests {
                     mac: None,
                     is_file_server: false,
                 },
+            },
+            Observation::WsDiscovery {
+                address,
+                description: DeviceDescription::default(),
             },
             Observation::ThisMac {
                 address,
