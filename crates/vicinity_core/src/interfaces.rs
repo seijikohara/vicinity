@@ -33,7 +33,8 @@ const LONGEST_IPV6_RANGE: u8 = 126;
 pub enum InterfaceState {
     /// The interface has a link and an address.
     Connected,
-    /// The interface has a link, but no address that reaches other devices.
+    /// The interface has a link, but no address, or only addresses that this Mac
+    /// invented.
     NoAddress,
     /// The interface is on, but has no link, such as a cable.
     NotConnected,
@@ -48,7 +49,7 @@ impl InterfaceState {
             Self::Off
         } else if !has_link {
             Self::NotConnected
-        } else if interface.has_network_address() {
+        } else if has_assigned_address(interface) {
             Self::Connected
         } else {
             Self::NoAddress
@@ -64,6 +65,19 @@ impl InterfaceState {
             Self::Off => "Off",
         }
     }
+}
+
+/// Returns whether a user or a network chose an address of the interface. This Mac
+/// invents a link-local address if no DHCP server answers, so the address does not
+/// prove a working connection.
+///
+/// A scan has another condition, [`Interface::has_network_address`], because two
+/// devices with invented IPv4 addresses reach each other.
+fn has_assigned_address(interface: &Interface) -> bool {
+    let mut ipv4 = interface.ipv4.iter();
+    let mut ipv6 = interface.ipv6.iter();
+    ipv4.any(|network| !network.address.is_link_local())
+        || ipv6.any(|network| !network.address.is_unicast_link_local())
 }
 
 /// The time for which a router lent an IPv4 address with DHCP.
@@ -601,6 +615,20 @@ mod tests {
         let link_local = Ipv6Network::new("fe80::1".parse().unwrap(), 64).unwrap();
         interface.ipv6 = vec![link_local];
         assert_eq!(of(&interface, true, true), InterfaceState::NoAddress);
+
+        // macOS invents an address if no DHCP server answers.
+        let invented = Ipv4Network::new([169, 254, 7, 7].into(), 16).unwrap();
+        interface.ipv4 = vec![invented];
+        assert_eq!(of(&interface, true, true), InterfaceState::NoAddress);
+        // A scan can still use the address.
+        assert!(interface.has_network_address());
+        let global = Ipv6Network::new("2001:db8::7".parse().unwrap(), 64).unwrap();
+        interface.ipv6.push(global);
+        assert_eq!(of(&interface, true, true), InterfaceState::Connected);
+        interface.ipv6.pop();
+        let own = Ipv4Network::new([192, 0, 2, 7].into(), 24).unwrap();
+        interface.ipv4.push(own);
+        assert_eq!(of(&interface, true, true), InterfaceState::Connected);
     }
 
     #[test]

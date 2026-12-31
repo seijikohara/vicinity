@@ -410,7 +410,7 @@ The interface with the label **Main connection** carries your traffic to the Int
 | State | Meaning |
 | --- | --- |
 | **Connected** | The interface has a link and an address. |
-| **No address** | The interface has no address that reaches other devices. macOS uses several interfaces with the state for its own services. |
+| **No address** | The interface has no address, or only an address that your Mac selected itself (`169.254.…` or `fe80:…`). For example, no router answered. macOS uses several interfaces with the state for its own services. |
 | **Not connected** | The interface is on, but has no link. For example, the cable is absent. |
 | **Off** | The interface is off. |
 
