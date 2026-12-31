@@ -38,8 +38,8 @@ use crate::{
 };
 
 /// The narrowest column that shows a complete IPv6 address with its kind. The
-/// width follows the size of the text, and is 400 pixels with the default size.
-const COLUMN_WIDTH: Rems = rems(25.);
+/// width follows the size of the text, and is 432 pixels with the default size.
+const COLUMN_WIDTH: Rems = rems(27.);
 
 /// Shows the state and the values of each interface.
 pub struct InterfacesPage {
@@ -383,7 +383,7 @@ mod tests {
     use super::*;
     use crate::{
         demo::{self, DemoEngine},
-        settings::Settings,
+        settings::{Settings, TEXT_SIZES},
         ui::{
             Page,
             testing::{DISCLOSURE, TestWindow},
@@ -568,7 +568,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn an_address_is_complete_with_the_largest_text(cx: &mut TestAppContext) {
+    fn an_address_is_complete_with_every_text_size(cx: &mut TestAppContext) {
         let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
         let values: Vec<_> = cx.update(|cx| {
             let model = test.shell.read(cx).interfaces().read(cx);
@@ -576,7 +576,7 @@ mod tests {
             facts.into_iter().map(|fact| fact.value).collect()
         });
         assert!(values.contains(&"2001:db8:4:0:5c1d:7e02:93ab:41f6/64".to_owned()));
-        for text_size in [16, 22] {
+        for text_size in TEXT_SIZES {
             cx.update(|cx| Settings::update(cx, |settings| settings.text_size = text_size));
             let mut widths = |window_size| {
                 cx.simulate_window_resize(test.window, window_size);

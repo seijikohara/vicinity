@@ -14,7 +14,7 @@ use vicinity_macos::{ScanPace, monitor::MonitorOptions};
 /// The key in the user defaults.
 const KEY: &str = "settings";
 /// The text sizes in pixels, from the smallest to the largest.
-const TEXT_SIZES: [u8; 9] = [12, 13, 14, 15, 16, 17, 18, 20, 22];
+pub const TEXT_SIZES: [u8; 9] = [12, 13, 14, 15, 16, 17, 18, 20, 22];
 const DEFAULT_TEXT_SIZE: u8 = 16;
 
 /// The values that a user can change.
