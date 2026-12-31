@@ -47,7 +47,7 @@ use crate::{
 const MESSAGES_PER_SECOND: u32 = 200;
 /// The same number for networks with a weak access point.
 const GENTLE_MESSAGES_PER_SECOND: u32 = 50;
-/// The number of requests to an address without a sign of a device.
+/// The number of requests to an address without an answer.
 const PASSES: usize = 2;
 /// The IPv6 address of all devices in the local network. Routers do not forward
 /// the messages.
@@ -228,6 +228,24 @@ enum Report {
 
 type Reports = mpsc::Sender<Report>;
 
+/// The addresses of the devices so far.
+#[derive(Debug, Default)]
+struct KnownAddresses {
+    all: BTreeSet<IpAddr>,
+    /// The addresses of the devices that answered. The address table of macOS
+    /// also contains devices without an answer.
+    answered: BTreeSet<IpAddr>,
+}
+
+impl KnownAddresses {
+    fn add(&mut self, device: &Device) {
+        self.all.extend(&device.addresses);
+        if device.has_answered {
+            self.answered.extend(&device.addresses);
+        }
+    }
+}
+
 /// Sends a report. The receiver lives until all threads end.
 fn report(reports: &Reports, report: Report) {
     _ = reports.send(report);
@@ -256,7 +274,7 @@ impl Scan<'_> {
 
         let mut collector = DeviceCollector::default();
         // The threads read which addresses belong to a device.
-        let known = Mutex::new(BTreeSet::new());
+        let known = Mutex::new(KnownAddresses::default());
         let (sender, receiver) = mpsc::channel();
         let result = thread::scope(|scope| {
             let known = &known;
@@ -277,7 +295,7 @@ impl Scan<'_> {
                         let Some(device) = collector.observe(observation) else {
                             continue;
                         };
-                        lock(known).extend(device.addresses.iter().copied());
+                        lock(known).add(device);
                     }
                 }
                 if last_report.is_none_or(|last: Instant| last.elapsed() >= REPORT_INTERVAL) {
@@ -337,7 +355,7 @@ impl Scan<'_> {
     }
 
     /// Runs all methods. The function ends after all threads.
-    fn work(&self, reports: &Reports, known: &Mutex<BTreeSet<IpAddr>>) -> Result<(), Error> {
+    fn work(&self, reports: &Reports, known: &Mutex<KnownAddresses>) -> Result<(), Error> {
         self.report_this_mac(reports);
         self.report_neighbors(reports)?;
         thread::scope(|scope| {
@@ -349,7 +367,7 @@ impl Scan<'_> {
             self.report_neighbors(reports)?;
             report(reports, Report::Progress(SWEEP_SHARE));
 
-            let mut addresses = addresses_to_name(&lock(known));
+            let mut addresses = addresses_to_name(&lock(known).all);
             addresses.retain(|address| !self.interface.is_own_address(*address));
             thread::scope(|scope| {
                 scope.spawn(|| self.ask_name_server(&addresses, reports));
@@ -423,7 +441,7 @@ impl Scan<'_> {
         &self,
         echo: &dyn Echo,
         reports: &Reports,
-        known: &Mutex<BTreeSet<IpAddr>>,
+        known: &Mutex<KnownAddresses>,
     ) -> Result<(), Error> {
         let addresses: Vec<Ipv4Addr> = self
             .range
@@ -469,7 +487,7 @@ impl Scan<'_> {
         addresses: &[Ipv4Addr],
         sent: &Mutex<Vec<Option<Instant>>>,
         answered: &Mutex<HashSet<usize>>,
-        known: &Mutex<BTreeSet<IpAddr>>,
+        known: &Mutex<KnownAddresses>,
         reports: &Reports,
     ) -> Result<(), Error> {
         for pass in 0..PASSES {
@@ -477,10 +495,11 @@ impl Scan<'_> {
                 self.report_neighbors(reports)?;
             }
             for (index, address) in addresses.iter().enumerate() {
-                let is_known = pass > 0
+                // One lost request must not make a device look silent.
+                let has_answered = pass > 0
                     && (lock(answered).contains(&index)
-                        || lock(known).contains(&IpAddr::from(*address)));
-                let Some(sequence) = u16::try_from(index).ok().filter(|_| !is_known) else {
+                        || lock(known).answered.contains(&IpAddr::from(*address)));
+                let Some(sequence) = u16::try_from(index).ok().filter(|_| !has_answered) else {
                     continue;
                 };
                 if !self.may_send() {
@@ -1055,6 +1074,15 @@ mod tests {
     }
 
     fn sweep(network: &FakeNetwork, last: u8, control: &Control) -> Result<Vec<IpAddr>, Error> {
+        sweep_with(network, last, control, KnownAddresses::default())
+    }
+
+    fn sweep_with(
+        network: &FakeNetwork,
+        last: u8,
+        control: &Control,
+        known: KnownAddresses,
+    ) -> Result<Vec<IpAddr>, Error> {
         let interface = documentation_interface();
         let range = ScanRange::new(
             interface.ipv4[0],
@@ -1070,7 +1098,7 @@ mod tests {
             pacer: Pacer::new(MESSAGES_PER_SECOND),
         };
         let (sender, receiver) = mpsc::channel();
-        scan.sweep(network, &sender, &Mutex::default())?;
+        scan.sweep(network, &sender, &Mutex::new(known))?;
         drop(sender);
         Ok(receiver
             .into_iter()
@@ -1091,6 +1119,39 @@ mod tests {
         let counts: Vec<_> = (0..=8).map(|last| network.requests_to(last)).collect();
         // The address .5 belongs to this Mac.
         assert_eq!(counts, [0, 2, 1, 2, 2, 0, 2, 0, 0]);
+    }
+
+    #[test]
+    fn repeats_the_request_for_a_device_that_only_the_address_table_contains() {
+        let address = |last: u8| IpAddr::from([192, 0, 2, last]);
+        let mut collector = DeviceCollector::default();
+        for last in [1, 2, 3] {
+            let mac = MacAddress::new([0x00, 0x03, 0x93, 0, 0, last]);
+            let address = address(last);
+            collector.observe(Observation::Neighbor(Neighbor { address, mac }));
+        }
+        // The device .2 answered with another method.
+        collector.observe(Observation::NetBios {
+            address: address(2),
+            status: netbios::NodeStatus {
+                name: "STUDIO".into(),
+                group: None,
+                mac: None,
+                is_file_server: false,
+            },
+        });
+        let mut known = KnownAddresses::default();
+        collector
+            .devices()
+            .iter()
+            .for_each(|device| known.add(device));
+
+        // The first request to the device .1 is lost.
+        let network = FakeNetwork::new(&[(1, 2)]);
+        let found = sweep_with(&network, 4, &Control::default(), known).unwrap();
+        assert_eq!(found, [address(1)]);
+        let counts = [1, 2, 3, 4].map(|last| network.requests_to(last));
+        assert_eq!(counts, [2, 1, 2, 2]);
     }
 
     #[test]
