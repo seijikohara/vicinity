@@ -20,7 +20,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, relative,
 };
-use vicinity_core::wifi::{Security, SignalQuality, Standard, WifiNetwork};
+use vicinity_core::{
+    MacAddress,
+    channel::Channel,
+    wifi::{Security, SignalQuality, Standard, WifiNetwork},
+};
 use vicinity_macos::location::LocationAccess;
 
 use super::WifiPage;
@@ -267,9 +271,27 @@ pub(super) fn render_security(security: Security, cx: &App) -> Div {
         })
 }
 
-/// Returns whether both values describe the same network in different scans.
+/// What identifies a network in the list.
+#[derive(Debug, PartialEq)]
+enum Identity<'a> {
+    /// A network that the app recognizes in the next scan.
+    AccessPoint(MacAddress, Option<&'a str>, Channel),
+    /// A network without a BSSID. All values together identify the network, but
+    /// only in the results of one scan.
+    Reading(&'a WifiNetwork),
+}
+
+impl<'a> Identity<'a> {
+    fn of(network: &'a WifiNetwork) -> Self {
+        network.bssid.map_or(Self::Reading(network), |bssid| {
+            Self::AccessPoint(bssid, network.ssid.as_deref(), network.channel)
+        })
+    }
+}
+
+/// Returns whether both values describe the same network.
 pub(super) fn is_same(first: &WifiNetwork, second: &WifiNetwork) -> bool {
-    first.bssid == second.bssid && first.ssid == second.ssid && first.channel == second.channel
+    Identity::of(first) == Identity::of(second)
 }
 
 /// The content of the table.
@@ -388,11 +410,7 @@ impl TableDelegate for NetworkTable {
     }
 
     fn row_key(&self, index: usize, _: &App) -> Option<SelectionKey> {
-        let network = self.rows.get(index)?;
-        let key = format!(
-            "{:?} {:?} {:?}",
-            network.bssid, network.ssid, network.channel
-        );
+        let key = format!("{:?}", Identity::of(self.rows.get(index)?));
         Some(SharedString::from(key).into())
     }
 
@@ -526,6 +544,21 @@ mod tests {
         assert_eq!(count("yuzu 6 ghz"), 1);
         assert_eq!(count("802.11be"), 2);
         assert_eq!(count("nothing"), 0);
+    }
+
+    #[test]
+    fn only_a_bssid_identifies_a_network_with_another_signal() {
+        let first = demo::networks(true).remove(0);
+        let mut second = first.clone();
+        second.rssi -= 10;
+        assert!(is_same(&first, &second));
+        let hide = |network: &WifiNetwork| WifiNetwork {
+            bssid: None,
+            ..network.clone()
+        };
+        assert!(!is_same(&hide(&first), &hide(&second)));
+        assert!(!is_same(&first, &hide(&first)));
+        assert!(is_same(&hide(&first), &hide(&first)));
     }
 
     #[test]

@@ -69,6 +69,8 @@ pub struct WifiPage {
     rows: Rc<[WifiNetwork]>,
     table: Entity<TableState<NetworkTable>>,
     selected: Option<WifiNetwork>,
+    /// Whether a scan was running at the latest change of the model.
+    is_scanning: bool,
     is_chart_pointed_at: bool,
     scroll: ScrollHandle,
     _subscriptions: [Subscription; 3],
@@ -131,7 +133,10 @@ impl WifiPage {
                 }
                 _ => {}
             }),
-            cx.observe(&model, |this, _, cx| this.arrange(cx)),
+            cx.observe(&model, |this, _, cx| {
+                this.follow_scan(cx);
+                this.arrange(cx);
+            }),
             cx.subscribe(&search, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.arrange(cx);
@@ -145,6 +150,7 @@ impl WifiPage {
             rows: Rc::default(),
             table,
             selected: None,
+            is_scanning: false,
             is_chart_pointed_at: false,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -153,6 +159,21 @@ impl WifiPage {
 
     pub fn search(&self) -> &Entity<InputState> {
         &self.search
+    }
+
+    /// Removes the selection of a network without a BSSID after a scan. Nothing
+    /// connects such a network with the results of the next scan, even if a result
+    /// has the same values.
+    fn follow_scan(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let was_scanning = std::mem::replace(&mut self.is_scanning, model.is_scanning());
+        // After a failed scan, the list still shows the previous results.
+        let has_results = was_scanning && !self.is_scanning && model.error().is_none();
+        let is_unknown = |network: &WifiNetwork| network.bssid.is_none();
+        if has_results && self.selected.as_ref().is_some_and(is_unknown) {
+            self.selected = None;
+            self.table.update(cx, TableState::clear_selection);
+        }
     }
 
     /// Computes the rows again.
@@ -643,6 +664,46 @@ mod tests {
         test.update(cx, |window, _| {
             assert_eq!(window.find(("network", 1_usize)).selected(), Some(true));
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_network_without_an_address_is_selected_until_the_next_scan(cx: &mut TestAppContext) {
+        // The networks differ only in their signal.
+        let mut neighbors = demo::crowd_of_networks(4);
+        for (network, rssi) in neighbors.iter_mut().zip([-80, -70, -60, -50]) {
+            (network.ssid, network.bssid, network.rssi) = (None, None, rssi);
+        }
+        let selected = neighbors[2].clone();
+        let engine = DemoEngine {
+            neighbors,
+            access: LocationAccess::Denied,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Wifi, engine);
+        // Returns the network of the table and the network of the chart.
+        let selection = |cx: &mut TestAppContext| {
+            page(&test, cx, |page, cx| {
+                let row = page.table.read(cx).selected_row();
+                (row.map(|row| page.rows[row].clone()), page.selected.clone())
+            })
+        };
+        let both = (Some(selected.clone()), Some(selected.clone()));
+        let row = page(&test, cx, |page, _| {
+            page.rows.iter().position(|row| *row == selected).unwrap()
+        });
+        test.update(cx, |window, cx| window.click(("network", row), cx));
+        assert_eq!(selection(cx), both);
+        for column in ["Signal", "Channel", "Name"] {
+            test.update(cx, |window, cx| window.click(column, cx));
+            assert_eq!(selection(cx), both, "{column}");
+        }
+        test.update(cx, |window, cx| window.press("cmd-f", cx));
+        test.update(cx, |window, cx| window.input("wpa3", cx));
+        assert_eq!(selection(cx), both);
+
+        test.update(cx, |window, cx| window.press("cmd-r", cx));
+        assert_eq!(scans(&test), 2);
+        assert_eq!(selection(cx), (None, None));
     }
 
     /// Returns the selected row, the position of the rows, and the widths of the
