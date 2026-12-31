@@ -8,10 +8,18 @@ use vicinity_core::{
     classification::DeviceKind,
     device::{Device, DeviceCollector, DeviceKey, Neighbor, Observation, Service},
     inventory::{Coverage, Inventory},
-    protocol::{mdns::BonjourHost, netbios::NodeStatus, ssdp::UpnpDescription},
+    protocol::{
+        mdns::BonjourHost,
+        netbios::NodeStatus,
+        ssdp::UpnpDescription,
+        ws_discovery::{DeviceDescription, DeviceType},
+    },
 };
 
 use super::{ROUTER, interface, network_id, now};
+
+/// The end of the address of the file server.
+const FILE_SERVER: u8 = 40;
 
 /// A device that announces itself through Bonjour.
 struct Host {
@@ -44,7 +52,7 @@ const HOSTS: [Host; 11] = [
         services: &[("_sonos._tcp", 1443)],
     },
     Host {
-        last: 40,
+        last: FILE_SERVER,
         mac: [0x00, 0x11, 0x32, 0x40, 0x00, 0x03],
         name: Some("Archive"),
         host_name: "archive",
@@ -187,6 +195,18 @@ pub fn devices() -> Vec<Device> {
     for host in &HOSTS {
         observe_host(&mut collector, host);
     }
+    for (last, kind) in [
+        (FILE_SERVER, DeviceType::Computer),
+        (45, DeviceType::Printer),
+    ] {
+        collector.observe(Observation::WsDiscovery {
+            address: address(last),
+            description: DeviceDescription {
+                types: vec![kind],
+                ..DeviceDescription::default()
+            },
+        });
+    }
     collector.observe(Observation::Neighbor(Neighbor {
         address: address(90),
         mac: MacAddress::new([0x00, 0x14, 0x22, 0x90, 0x00, 0x0C]),
@@ -201,6 +221,14 @@ pub fn devices() -> Vec<Device> {
         },
     });
     collector.devices()
+}
+
+/// Returns the device with the most open ports.
+pub fn file_server() -> DeviceKey {
+    let devices = devices();
+    let mut devices = devices.iter();
+    let device = devices.find(|device| device.addresses.contains(&address(FILE_SERVER)));
+    device.expect("the network has a file server").key()
 }
 
 /// Returns the devices that the user knows and that are in the network. The game

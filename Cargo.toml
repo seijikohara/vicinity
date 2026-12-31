@@ -19,6 +19,7 @@ gpui-kit = { version = "1.2.0", features = ["syntect"] }
 
 anyhow = "1"
 dispatch2 = "0.3"
+encoding_rs = "0.8"
 env_logger = "0.11"
 futures-channel = "0.3"
 futures-executor = "0.3"
@@ -30,7 +31,9 @@ objc2 = "0.6.2"
 objc2-app-kit = "0.3"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "CFArray",
+    "CFDate",
     "CFDictionary",
+    "CFNumber",
     "CFString",
     "std",
 ] }
@@ -50,18 +53,28 @@ objc2-core-wlan = { version = "0.3.2", default-features = false, features = [
 objc2-foundation = "0.3"
 objc2-system-configuration = { version = "0.3.2", default-features = false, features = [
     "SCDynamicStore",
+    "SCDynamicStoreCopyDHCPInfo",
     "SCDynamicStoreCopySpecific",
     "SCNetworkConfiguration",
     "dispatch2",
     "std",
 ] }
 raw-window-handle = "0.6"
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 roxmltree = "0.21"
+# `ring` avoids the larger C library of the default cryptography.
+rustls = { version = "0.23.49", default-features = false, features = [
+    "ring",
+    "std",
+    "tls12",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 socket2 = { version = "0.6", features = ["all"] }
 tempfile = "3"
 thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+x509-parser = "0.18.1"
 
 [workspace.lints.rust]
 missing_debug_implementations = "warn"

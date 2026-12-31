@@ -206,17 +206,31 @@ impl Ipv6Network {
         Ok(Self { address, prefix })
     }
 
+    fn mask(self) -> u128 {
+        u128::MAX
+            .checked_shl(u32::from(IPV6_BITS.saturating_sub(self.prefix)))
+            .unwrap_or(0)
+    }
+
+    /// Returns the first address, which names the network.
+    pub fn first(self) -> Ipv6Addr {
+        (self.address.to_bits() & self.mask()).into()
+    }
+
     /// Returns whether `address` belongs to the network.
     pub fn contains(self, address: Ipv6Addr) -> bool {
-        let mask = u128::MAX
-            .checked_shl(u32::from(IPV6_BITS.saturating_sub(self.prefix)))
-            .unwrap_or(0);
-        address.to_bits() & mask == self.address.to_bits() & mask
+        address.to_bits() & self.mask() == self.address.to_bits() & self.mask()
     }
 
     /// Returns whether the address works on the Internet.
     pub fn is_global(self) -> bool {
         is_internet_address(self.address.into())
+    }
+}
+
+impl fmt::Display for Ipv6Network {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}/{}", self.first(), self.prefix)
     }
 }
 
@@ -278,7 +292,10 @@ pub struct Interface {
     pub router: Option<Ipv4Addr>,
     /// The router for IPv6.
     pub ipv6_router: Option<Ipv6Addr>,
-    /// The DNS servers that the network announced.
+    /// The DNS servers of the interface. A [`NetworkConfiguration`] lists the
+    /// servers that the user entered, and then the servers that the network
+    /// announced. An [`InterfaceReading`](crate::interfaces::InterfaceReading)
+    /// lists only the servers that macOS uses.
     pub dns_servers: Vec<IpAddr>,
 }
 
@@ -300,6 +317,14 @@ impl Interface {
             IpAddr::V4(address) => self.ipv4.iter().any(|network| network.address == address),
             IpAddr::V6(address) => self.ipv6.iter().any(|network| network.address == address),
         }
+    }
+
+    /// Returns whether the interface has an address that reaches other devices.
+    /// macOS creates many tunnels for its own services, which have only a
+    /// link-local IPv6 address.
+    pub fn has_network_address(&self) -> bool {
+        let is_link_local = |network: &Ipv6Network| network.address.is_unicast_link_local();
+        !self.ipv4.is_empty() || !self.ipv6.iter().all(is_link_local)
     }
 
     /// Returns whether the interface is still in the network of `other`.

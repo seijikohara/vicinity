@@ -24,9 +24,12 @@ objc2-core-wlan.workspace = true
 objc2-foundation.workspace = true
 objc2-system-configuration.workspace = true
 raw-window-handle.workspace = true
+rustls.workspace = true
 socket2.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 vicinity_core.workspace = true
 
 [dev-dependencies]
 futures-executor.workspace = true
+rcgen.workspace = true

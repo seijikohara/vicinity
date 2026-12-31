@@ -476,7 +476,7 @@ impl Render for WifiPage {
         let sidebar = if Settings::get(cx).hides_sidebar {
             0.
         } else {
-            sidebar::WIDTH
+            f32::from(sidebar::width(window))
         };
         let width = f32::from(window.viewport_size().width) - sidebar;
         let title = h_flex()

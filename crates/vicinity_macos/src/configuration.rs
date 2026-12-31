@@ -27,17 +27,20 @@ const GLOBAL_DNS: &str = "State:/Network/Global/DNS";
 const SERVICE_ORDER: &str = "Setup:/Network/Global/IPv4";
 /// The keys that contain the addresses, the routers, and the DNS servers.
 const SERVICE_PATTERN: &str = "State:/Network/Service/[^/]+/(IPv4|IPv6|DNS)";
+/// The keys that contain the name servers of the user.
+const ENTERED_DNS_PATTERN: &str = "Setup:/Network/Service/[^/]+/DNS";
 /// The keys that change with the connection.
-const WATCHED_PATTERNS: [&str; 3] = [
+const WATCHED_PATTERNS: [&str; 4] = [
     "State:/Network/Global/(IPv4|IPv6|DNS)",
     "State:/Network/Interface/[^/]+/(IPv4|IPv6|Link)",
     SERVICE_PATTERN,
+    ENTERED_DNS_PATTERN,
 ];
 /// The names of the interfaces that tunnels use.
 const TUNNEL_PREFIXES: [&str; 6] = ["utun", "ipsec", "ppp", "tun", "tap", "wg"];
 /// An address on the Internet. The app only asks for the route to the address.
 const INTERNET: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53);
-type Dictionary = CFRetained<CFDictionary<CFString, CFType>>;
+pub(crate) type Dictionary = CFRetained<CFDictionary<CFString, CFType>>;
 
 /// Returns how this Mac is connected. The call sends nothing to the network and
 /// takes a few milliseconds.
@@ -56,7 +59,10 @@ fn read_configuration() -> Result<NetworkConfiguration, Error> {
     let services = read_services(&store);
     let hardware = read_hardware();
     let mut interfaces: Vec<Interface> = Vec::new();
-    for entry in read_addresses()? {
+    for entry in read_addresses()?
+        .into_iter()
+        .filter(AddressEntry::is_running)
+    {
         let position = interfaces
             .iter()
             .position(|interface| interface.name == entry.name);
@@ -66,36 +72,16 @@ fn read_configuration() -> Result<NetworkConfiguration, Error> {
         });
         let interface = &mut interfaces[position];
         match entry.content {
-            Content::Mac(mac) => interface.mac = Some(mac),
+            Content::Link(mac) => interface.mac = mac,
             Content::V4(network) => interface.ipv4.push(network),
             Content::V6(network) => interface.ipv6.push(network),
         }
     }
     interfaces.retain(is_useful);
     for interface in &mut interfaces {
-        for service in services
-            .iter()
-            .filter(|other| other.interface == interface.name)
-        {
-            // A tunnel names its own address as the router.
-            let router = service
-                .router
-                .filter(|router| !interface.is_own_address((*router).into()));
-            interface.router = interface.router.or(router);
-            interface.ipv6_router = interface.ipv6_router.or(service.ipv6_router);
-            for server in &service.dns_servers {
-                if !interface.dns_servers.contains(server) {
-                    interface.dns_servers.push(*server);
-                }
-            }
-        }
+        add_services(interface, &services, Service::known_name_servers);
     }
-    interfaces.sort_by_key(|interface| {
-        let order = services
-            .iter()
-            .position(|service| service.interface == interface.name);
-        (order.unwrap_or(usize::MAX), interface.index)
-    });
+    interfaces.sort_by_key(|interface| service_order(interface, &services));
     Ok(NetworkConfiguration {
         default_interface: default_interface(&interfaces),
         dns_servers: dictionary(&store, GLOBAL_DNS)
@@ -103,6 +89,40 @@ fn read_configuration() -> Result<NetworkConfiguration, Error> {
             .unwrap_or_default(),
         interfaces,
     })
+}
+
+/// Adds the routers and the name servers of the services on the interface.
+/// `name_servers` selects the name servers of a service.
+pub(crate) fn add_services(
+    interface: &mut Interface,
+    services: &[Service],
+    name_servers: impl Fn(&Service) -> Vec<IpAddr>,
+) {
+    for service in services
+        .iter()
+        .filter(|other| other.interface == interface.name)
+    {
+        // A tunnel names its own address as the router.
+        let router = service
+            .router
+            .filter(|router| !interface.is_own_address((*router).into()));
+        interface.router = interface.router.or(router);
+        interface.ipv6_router = interface.ipv6_router.or(service.ipv6_router);
+        for server in name_servers(service) {
+            if !interface.dns_servers.contains(&server) {
+                interface.dns_servers.push(server);
+            }
+        }
+    }
+}
+
+/// Returns the position of the interface in the order that the user chose. The
+/// interfaces without a service follow in the order of their numbers.
+pub(crate) fn service_order(interface: &Interface, services: &[Service]) -> (usize, u32) {
+    let order = services
+        .iter()
+        .position(|service| service.interface == interface.name);
+    (order.unwrap_or(usize::MAX), interface.index)
 }
 
 /// Returns the name that the user gave to this Mac.
@@ -114,7 +134,7 @@ pub fn computer_name() -> Option<String> {
     })
 }
 
-fn create_store() -> Result<CFRetained<SCDynamicStore>, Error> {
+pub(crate) fn create_store() -> Result<CFRetained<SCDynamicStore>, Error> {
     let name = CFString::from_static_str(STORE_NAME);
     // SAFETY: The store has no callback, so it needs no context.
     unsafe { SCDynamicStore::new(None, &name, None, ptr::null_mut()) }.ok_or_else(store_error)
@@ -126,7 +146,7 @@ fn store_error() -> Error {
     ))
 }
 
-fn dictionary(store: &SCDynamicStore, key: &str) -> Option<Dictionary> {
+pub(crate) fn dictionary(store: &SCDynamicStore, key: &str) -> Option<Dictionary> {
     let value = SCDynamicStore::value(Some(store), &CFString::from_str(key))?;
     let dictionary = value.downcast::<CFDictionary>().ok()?;
     // SAFETY: The keys of a property list are strings, and all values are
@@ -158,17 +178,71 @@ fn strings(dictionary: &CFDictionary<CFString, CFType>, key: &'static str) -> Ve
         .collect()
 }
 
-/// The addresses that a network announced for an interface.
+/// The name servers and the search domains from one source.
 #[derive(Debug, Default)]
-struct Service {
-    interface: String,
+struct NameResolution {
+    servers: Vec<IpAddr>,
+    domains: Vec<String>,
+}
+
+impl NameResolution {
+    fn read(dns: &CFDictionary<CFString, CFType>) -> Self {
+        let mut domains = strings(dns, "SearchDomains");
+        if domains.is_empty() {
+            // macOS searches in the domain of the network without a list.
+            domains.extend(string(dns, "DomainName"));
+        }
+        Self {
+            servers: read_dns_servers(dns),
+            domains,
+        }
+    }
+}
+
+/// The addresses that a network announced for an interface, and the entries of
+/// the user.
+#[derive(Debug, Default)]
+pub(crate) struct Service {
+    /// The identifier of the service in the settings.
+    pub(crate) id: String,
+    pub(crate) interface: String,
     router: Option<Ipv4Addr>,
     ipv6_router: Option<Ipv6Addr>,
-    dns_servers: Vec<IpAddr>,
+    announced: NameResolution,
+    /// The entries of the user in the settings.
+    entered: NameResolution,
+}
+
+impl Service {
+    /// Returns the name servers that macOS uses. The entries of the user replace
+    /// the servers of the network.
+    pub(crate) fn used_name_servers(&self) -> Vec<IpAddr> {
+        let servers = if self.entered.servers.is_empty() {
+            &self.announced.servers
+        } else {
+            &self.entered.servers
+        };
+        servers.clone()
+    }
+
+    /// Returns the name servers of the user, and then the servers of the
+    /// network. Each of them can know the names of the devices.
+    fn known_name_servers(&self) -> Vec<IpAddr> {
+        [&*self.entered.servers, &*self.announced.servers].concat()
+    }
+
+    /// Returns the search domains that macOS uses.
+    pub(crate) fn search_domains(&self) -> &[String] {
+        if self.entered.domains.is_empty() {
+            &self.announced.domains
+        } else {
+            &self.entered.domains
+        }
+    }
 }
 
 /// Returns the active services in the order that the user chose.
-fn read_services(store: &SCDynamicStore) -> Vec<Service> {
+pub(crate) fn read_services(store: &SCDynamicStore) -> Vec<Service> {
     let pattern = CFString::from_static_str(SERVICE_PATTERN);
     let Some(keys) = SCDynamicStore::key_list(Some(store), &pattern) else {
         return Vec::new();
@@ -197,7 +271,12 @@ fn read_services(store: &SCDynamicStore) -> Vec<Service> {
                     IpAddr::V4(_) => None,
                 });
             }
-            _ => service.dns_servers = read_dns_servers(&content),
+            _ => service.announced = NameResolution::read(&content),
+        }
+    }
+    for (id, service) in &mut services {
+        if let Some(dns) = dictionary(store, &format!("Setup:/Network/Service/{id}/DNS")) {
+            service.entered = NameResolution::read(&dns);
         }
     }
     let order = dictionary(store, SERVICE_ORDER)
@@ -208,7 +287,10 @@ fn read_services(store: &SCDynamicStore) -> Vec<Service> {
         let position = order.iter().position(|other| other == id);
         (position.unwrap_or(usize::MAX), id.clone())
     });
-    services.into_iter().map(|(_, service)| service).collect()
+    let services = services.into_iter();
+    services
+        .map(|(id, service)| Service { id, ..service })
+        .collect()
 }
 
 fn read_dns_servers(dns: &CFDictionary<CFString, CFType>) -> Vec<IpAddr> {
@@ -225,9 +307,9 @@ fn parse_address(text: &str) -> Option<IpAddr> {
 }
 
 /// The name for the user and the kind of an interface.
-type Hardware = (String, InterfaceKind);
+pub(crate) type Hardware = (String, InterfaceKind);
 
-fn read_hardware() -> HashMap<String, Hardware> {
+pub(crate) fn read_hardware() -> HashMap<String, Hardware> {
     // SAFETY: The function returns an array of network interfaces.
     let interfaces: CFRetained<CFArray<SCNetworkInterface>> =
         unsafe { CFRetained::cast_unchecked(SCNetworkInterface::all()) };
@@ -256,7 +338,7 @@ fn read_hardware() -> HashMap<String, Hardware> {
         .collect()
 }
 
-fn new_interface(name: &str, hardware: Option<&Hardware>) -> Interface {
+pub(crate) fn new_interface(name: &str, hardware: Option<&Hardware>) -> Interface {
     let (display_name, kind) = hardware.cloned().unwrap_or_else(|| {
         let digits = |character: char| character.is_ascii_digit();
         let base = name.trim_end_matches(digits);
@@ -288,20 +370,14 @@ fn interface_index(name: &str) -> u32 {
     unsafe { libc::if_nametoindex(name.as_ptr()) }
 }
 
-/// Returns whether the interface connects this Mac to other devices. macOS
-/// creates many tunnels for its own services, which have only a link-local
-/// address.
+/// Returns whether the interface connects this Mac to other devices.
 fn is_useful(interface: &Interface) -> bool {
-    let has_ipv6 = interface
-        .ipv6
-        .iter()
-        .any(|network| !network.address.is_unicast_link_local());
-    interface.kind != InterfaceKind::Loopback && (!interface.ipv4.is_empty() || has_ipv6)
+    interface.kind != InterfaceKind::Loopback && interface.has_network_address()
 }
 
 /// Returns the interface on the route to the Internet. Some VPNs add a route
 /// without a change of the primary interface, so only the route is reliable.
-fn default_interface(interfaces: &[Interface]) -> Option<String> {
+pub(crate) fn default_interface(interfaces: &[Interface]) -> Option<String> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     // The connection of a UDP socket selects the route and sends nothing.
     socket.connect(INTERNET).ok()?;
@@ -312,13 +388,31 @@ fn default_interface(interfaces: &[Interface]) -> Option<String> {
         .map(|interface| interface.name.clone())
 }
 
-struct AddressEntry {
-    name: String,
-    content: Content,
+/// An entry of `getifaddrs`.
+pub(crate) struct AddressEntry {
+    /// The name of the interface.
+    pub(crate) name: String,
+    /// The flags of the interface.
+    flags: libc::c_int,
+    pub(crate) content: Content,
 }
 
-enum Content {
-    Mac(MacAddress),
+impl AddressEntry {
+    /// Returns whether the interface is on.
+    pub(crate) fn is_on(&self) -> bool {
+        self.flags & libc::IFF_UP != 0
+    }
+
+    /// Returns whether the interface is on and can carry data.
+    pub(crate) fn is_running(&self) -> bool {
+        self.is_on() && self.flags & libc::IFF_RUNNING != 0
+    }
+}
+
+pub(crate) enum Content {
+    /// Each interface has one entry of the kind. A tunnel has no hardware
+    /// address.
+    Link(Option<MacAddress>),
     V4(Ipv4Network),
     V6(Ipv6Network),
 }
@@ -333,7 +427,8 @@ impl Drop for AddressList {
     }
 }
 
-fn read_addresses() -> Result<Vec<AddressEntry>, Error> {
+/// Reads the addresses of all interfaces, also of those that are off.
+pub(crate) fn read_addresses() -> Result<Vec<AddressEntry>, Error> {
     let mut first = ptr::null_mut();
     // SAFETY: `first` is a valid place for the result.
     if unsafe { libc::getifaddrs(&raw mut first) } != 0 {
@@ -346,16 +441,13 @@ fn read_addresses() -> Result<Vec<AddressEntry>, Error> {
     // `list` keeps alive.
     while let Some(entry) = unsafe { next.as_ref() } {
         next = entry.ifa_next;
-        let flags = entry.ifa_flags as libc::c_int;
-        if flags & libc::IFF_UP == 0 || flags & libc::IFF_RUNNING == 0 {
-            continue;
-        }
         // SAFETY: The name is a string with a zero at the end.
         let name = unsafe { CStr::from_ptr(entry.ifa_name) };
         // SAFETY: The addresses belong to the entry.
         if let Some(content) = unsafe { read_content(entry.ifa_addr, entry.ifa_netmask) } {
             entries.push(AddressEntry {
                 name: name.to_string_lossy().into_owned(),
+                flags: entry.ifa_flags as libc::c_int,
                 content,
             });
         }
@@ -386,8 +478,8 @@ unsafe fn read_content(
                     link.sdl_data.get(position).map_or(0, |byte| *byte as u8)
                 });
                 let mac = MacAddress::new(octets);
-                (usize::from(link.sdl_alen) == octets.len() && mac.is_device())
-                    .then_some(Content::Mac(mac))
+                let has_mac = usize::from(link.sdl_alen) == octets.len() && mac.is_device();
+                Some(Content::Link(has_mac.then_some(mac)))
             }
             libc::AF_INET => {
                 let bits = |address: *const libc::sockaddr| {
@@ -566,6 +658,86 @@ mod tests {
         assert_eq!(parse_address("fe80::1%en0"), "fe80::1".parse().ok());
         assert_eq!(parse_address("192.0.2.1"), "192.0.2.1".parse().ok());
         assert_eq!(parse_address("router"), None);
+    }
+
+    /// Returns a service whose user entered `entered`, and whose network
+    /// announced `announced`.
+    fn service(entered: &[&str], announced: &[&str]) -> Service {
+        let resolution = |servers: &[&str]| NameResolution {
+            servers: servers
+                .iter()
+                .map(|server| server.parse().unwrap())
+                .collect(),
+            domains: Vec::new(),
+        };
+        Service {
+            interface: "en0".into(),
+            entered: resolution(entered),
+            announced: resolution(announced),
+            ..Service::default()
+        }
+    }
+
+    #[test]
+    fn a_scan_knows_the_name_servers_of_the_user_and_of_the_network() {
+        let name_servers = |services: &[Service], of: fn(&Service) -> Vec<IpAddr>| {
+            let mut interface = new_interface("en0", None);
+            add_services(&mut interface, services, of);
+            let servers = interface.dns_servers.iter();
+            servers.map(ToString::to_string).collect::<Vec<_>>()
+        };
+        let user = ["192.0.2.53", "192.0.2.1"];
+        let both = [service(&user, &["192.0.2.1", "192.0.2.2"])];
+        // The servers of the user come first, and no server appears twice.
+        assert_eq!(
+            name_servers(&both, Service::known_name_servers),
+            ["192.0.2.53", "192.0.2.1", "192.0.2.2"]
+        );
+        assert_eq!(name_servers(&both, Service::used_name_servers), user);
+        let automatic = [service(&[], &["192.0.2.1"])];
+        for of in [Service::known_name_servers, Service::used_name_servers] {
+            assert_eq!(name_servers(&automatic, of), ["192.0.2.1"]);
+        }
+    }
+
+    #[test]
+    fn the_search_domains_of_the_user_replace_the_domains_of_the_network() {
+        let mut service = service(&[], &[]);
+        service.announced.domains = vec!["network.example".into()];
+        assert_eq!(service.search_domains(), ["network.example"]);
+        service.entered.domains = vec!["user.example".into()];
+        assert_eq!(service.search_domains(), ["user.example"]);
+    }
+
+    #[test]
+    fn reads_the_name_resolution_of_a_service() {
+        let read = |entries: &[(&'static str, &[&str])]| {
+            let keys: Vec<_> = entries
+                .iter()
+                .map(|(key, _)| CFString::from_static_str(key))
+                .collect();
+            let values: Vec<_> = entries
+                .iter()
+                .map(|(_, values)| {
+                    let values: Vec<_> = values
+                        .iter()
+                        .map(|value| CFString::from_str(value))
+                        .collect();
+                    CFArray::from_retained_objects(&values)
+                })
+                .collect();
+            let keys: Vec<&CFString> = keys.iter().map(|key| &**key).collect();
+            let values: Vec<&CFType> = values.iter().map(|value| value.as_ref()).collect();
+            NameResolution::read(&CFDictionary::from_slices(&keys, &values))
+        };
+        let both = read(&[
+            ("ServerAddresses", &["192.0.2.53", "fe80::1%en0", "invalid"]),
+            ("SearchDomains", &["home.example"]),
+        ]);
+        let servers: Vec<_> = both.servers.iter().map(ToString::to_string).collect();
+        assert_eq!(servers, ["192.0.2.53", "fe80::1"]);
+        assert_eq!(both.domains, ["home.example"]);
+        assert!(read(&[]).servers.is_empty());
     }
 
     #[test]

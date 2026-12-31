@@ -6,6 +6,7 @@ use std::{hint::black_box, mem::MaybeUninit, thread};
 
 use vicinity_macos::{
     configuration::configuration,
+    interfaces,
     wifi::{country, state, supported_channels},
 };
 
@@ -36,6 +37,7 @@ fn a_thread_that_lives_long_keeps_no_objects_of_macos() {
     let read = || {
         black_box((state(), country(), supported_channels()));
         black_box(configuration()).unwrap();
+        black_box(interfaces()).unwrap();
     };
     let growth = thread::spawn(move || {
         // The first calls load the frameworks and fill their caches.

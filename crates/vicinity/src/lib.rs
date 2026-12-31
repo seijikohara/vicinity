@@ -60,6 +60,7 @@ pub fn run() {
     if vicinity_macos::show_earlier_instance() {
         return;
     }
+    vicinity_macos::raise_file_limit();
     let app = gpui_kit::application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit);

@@ -5,6 +5,7 @@ use std::{
     mem::MaybeUninit,
     net::{IpAddr, SocketAddr, SocketAddrV6},
     num::NonZeroU32,
+    os::fd::AsRawFd as _,
     time::{Duration, Instant},
 };
 
@@ -81,6 +82,35 @@ pub(crate) fn receive(
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Waits until a socket can send data or failed, at most for `timeout`. Returns
+/// for each socket whether the wait is over.
+pub(crate) fn wait_until_writable<'a>(
+    sockets: impl Iterator<Item = &'a Socket>,
+    timeout: Duration,
+) -> io::Result<Vec<bool>> {
+    let mut entries: Vec<_> = sockets
+        .map(|socket| libc::pollfd {
+            fd: socket.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        })
+        .collect();
+    let count = libc::nfds_t::try_from(entries.len()).map_err(io::Error::other)?;
+    // A rounded-down time would end the wait too early, again and again.
+    let timeout = timeout.as_micros().div_ceil(1_000);
+    let timeout = libc::c_int::try_from(timeout).unwrap_or(libc::c_int::MAX);
+    // SAFETY: `entries` has `count` entries, and lives until the end of the call.
+    let result = unsafe { libc::poll(entries.as_mut_ptr(), count, timeout) };
+    if result < 0 {
+        let error = io::Error::last_os_error();
+        // A signal ends the wait without a result.
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(entries.iter().map(|entry| entry.revents != 0).collect())
 }
 
 /// Returns whether the socket still works after the error.
