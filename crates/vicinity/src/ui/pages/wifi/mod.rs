@@ -9,6 +9,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    base::actions::Cancel,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         alert::Alert,
@@ -254,6 +255,17 @@ impl WifiPage {
         let first = page.top() - top;
         offset.y = offset.y.min(last).max(first);
         self.scroll.set_offset(offset);
+    }
+
+    /// Removes the selection of a network that the search hides. The table handles
+    /// the key only while the selected row is visible.
+    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.take().is_none() {
+            cx.propagate();
+            return;
+        }
+        self.table.update(cx, TableState::clear_selection);
+        cx.notify();
     }
 
     fn copy_address(&mut self, _: &CopyRow, window: &mut Window, cx: &mut Context<Self>) {
@@ -546,6 +558,7 @@ impl Render for WifiPage {
             .text_size(BODY)
             .font_features(tabular())
             .on_action(cx.listener(Self::copy_address))
+            .on_action(cx.listener(Self::cancel))
             .child(NetworkTable::render(&self.table, width - MARGIN * 2., cx));
         // `TABLE_INDEX` is the position of the table.
         let content = v_flex()
@@ -788,6 +801,25 @@ mod tests {
         }
         test.update(cx, |window, cx| window.press("escape", cx));
         assert_eq!(page(&test, cx, |page, _| page.selected.clone()), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_escape_key_removes_the_selection_of_a_hidden_network(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Wifi, DemoEngine::default());
+        test.update(cx, |window, cx| window.click(("network", 0_usize), cx));
+        let selected = |cx: &mut TestAppContext| page(&test, cx, |page, _| page.selected.clone());
+        let network = selected(cx).unwrap();
+        test.update(cx, |window, cx| window.press("cmd-f", cx));
+        test.update(cx, |window, cx| window.input("yuzu", cx));
+        assert!(!page(&test, cx, |page, _| page.rows.contains(&network)));
+        // The key removes nothing while the search field has the focus.
+        test.update(cx, |window, cx| window.press("escape", cx));
+        assert_eq!(selected(cx), Some(network));
+
+        let focus = page(&test, cx, |page, cx| page.focus_handle(cx));
+        test.update(cx, |window, cx| focus.focus(window, cx));
+        test.update(cx, |window, cx| window.press("escape", cx));
+        assert_eq!(selected(cx), None);
     }
 
     #[gpui_kit::test]
