@@ -30,7 +30,9 @@ objc2 = "0.6.2"
 objc2-app-kit = "0.3"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "CFArray",
+    "CFDate",
     "CFDictionary",
+    "CFNumber",
     "CFString",
     "std",
 ] }
@@ -50,6 +52,7 @@ objc2-core-wlan = { version = "0.3.2", default-features = false, features = [
 objc2-foundation = "0.3"
 objc2-system-configuration = { version = "0.3.2", default-features = false, features = [
     "SCDynamicStore",
+    "SCDynamicStoreCopyDHCPInfo",
     "SCDynamicStoreCopySpecific",
     "SCNetworkConfiguration",
     "dispatch2",
