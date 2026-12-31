@@ -3,8 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, TestAppContext, Window, WindowAppearance,
-    base::Root, px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Pixels,
+    PlatformInput, TestAppContext, Window, WindowAppearance, base::Root, point, px, size,
+    test::TestWindowExt as _,
 };
 
 use super::{Page, Shell};
@@ -15,6 +16,19 @@ use crate::{
     settings::{Settings, Values},
     theme,
 };
+
+/// The header of a disclosure, inside the scope of its name.
+pub const DISCLOSURE: (&str, usize) = ("trigger", 0);
+
+/// Moves the right edge of a column of a table, as the user does.
+pub fn drag_column_edge(window: &mut Window, column: usize, distance: Pixels, cx: &mut App) {
+    /// The part of the column that the user can grab.
+    const HANDLE: Pixels = px(2.);
+    window.render_frame(cx);
+    let header = window.find(("col-header", column)).bounds();
+    let start = point(header.right() - HANDLE, header.center().y);
+    window.drag(start, start + point(distance, px(0.)), cx);
+}
 
 /// An open window whose content the test can change.
 pub struct TestWindow {
@@ -50,6 +64,8 @@ impl TestWindow {
             theme::apply(WindowAppearance::Light, cx);
             Settings::temporary(Values::default(), cx);
             actions::init(cx);
+            // A test does not wait for the end of a motion.
+            cx.set_reduce_motion(true);
         });
         let folder = tempfile::tempdir().unwrap();
         let storage = Storage::at(folder.path().join("devices.json"));
@@ -101,6 +117,48 @@ impl TestWindow {
             .unwrap();
         cx.run_until_parked();
         result
+    }
+
+    /// Moves the keyboard focus to a button with the Tab key.
+    pub fn focus(&self, cx: &mut TestAppContext, id: &'static str) {
+        const STOPS: usize = 40;
+        for _ in 0..STOPS {
+            self.update(cx, |window, cx| window.press("tab", cx));
+            if self.update(cx, |window, _| window.find(id).focused()) == Some(true) {
+                return;
+            }
+        }
+        panic!("the Tab key does not reach {id}");
+    }
+
+    /// Presses a key, and releases the key after it repeats a few times.
+    pub fn hold(&self, cx: &mut TestAppContext, key: &'static str) {
+        self.hold_with(cx, key, key);
+    }
+
+    /// Presses a key that repeats as another key. The user releases the Command key
+    /// first, for example.
+    pub fn hold_with(&self, cx: &mut TestAppContext, key: &'static str, repeated: &'static str) {
+        let parse = |key| Keystroke::parse(key).unwrap().with_simulated_ime();
+        for (key, is_held) in [(key, false), (repeated, true), (repeated, true)] {
+            let event = KeyDownEvent {
+                keystroke: parse(key),
+                is_held,
+                prefer_character_input: false,
+            };
+            // macOS types the character if no part of the window uses the key.
+            let character = event.keystroke.key_char.clone();
+            self.update(cx, |window, cx| {
+                let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+                if let Some(character) = character.filter(|_| result.propagate) {
+                    window.input(&character, cx);
+                }
+            });
+        }
+        let keystroke = parse(repeated);
+        self.update(cx, |window, cx| {
+            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+        });
     }
 
     pub fn calls(&self) -> Vec<String> {

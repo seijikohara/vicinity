@@ -229,8 +229,9 @@ Vicinity decides from complete scans which devices are new or gone:
 | Show only new, present, or gone devices | Select **New**, **Here now**, or **Gone** in the toolbar. |
 | Search for a device | Press <kbd>⌘F</kbd>, and enter a name, kind, manufacturer, or address. |
 | Sort the list | Click **Sort by …**, and select an order. |
+| Change the width of a column | Drag the right edge of its title. |
 | Mark all new devices as known | Click **Mark all as known**. |
-| Copy the address of the selected device | Press <kbd>⌘C</kbd>. |
+| Copy the address of a device | Right-click the device, and select **Copy the address**. For the selected device, you can also press <kbd>⌘C</kbd>. |
 | Export the devices of the network | Press <kbd>⇧⌘E</kbd>. |
 
 > [!WARNING]
@@ -381,11 +382,13 @@ The chart explains the advice:
 | --- | --- |
 | Sort the list | Click a column. To reverse the order, click the column again. |
 | Emphasize a network in the chart | Select the network. |
+| Change the width of a column | Drag the right edge of its title. |
+| Copy the BSSID of a network | Right-click the network, and select **Copy the BSSID**. For the selected network, you can also press <kbd>⌘C</kbd>. |
 
 | Text | Meaning |
 | --- | --- |
 | **Hidden network** | The access point does not send its name. |
-| **Hidden by macOS** | Vicinity cannot use your location. To see the names, [change the permission](#change-the-permissions). |
+| **Hidden by macOS** | Vicinity cannot use your location. To see the names, [change the permission](#change-the-permissions). Without a BSSID, each search clears your selection. |
 
 > [!WARNING]
 > If your own network has no password or uses WEP or WPA, the page shows a warning. Select WPA2 or WPA3 in the settings of your router.
@@ -466,7 +469,16 @@ A triangle marks an interface with a problem:
 
 ## Change the settings
 
-Press <kbd>⌘,</kbd> to open the settings:
+Press <kbd>⌘,</kbd> to open the settings. To find a setting, enter a word in the search field.
+
+The page **General** contains the settings of the app:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| **Text size** | 16 | Changes the size of the text in the window, from 12 to 22 |
+| **Records of devices** | None | **Delete all records…** removes all devices, names, and notes of all networks. |
+
+The page **Measurement** contains the settings of the diagnosis and the scan:
 
 | Setting | Default | Effect |
 | --- | --- | --- |
@@ -474,10 +486,9 @@ Press <kbd>⌘,</kbd> to open the settings:
 | **Look for a sign-in page** | On | Requests a small page from `captive.apple.com` to detect a network that waits for a sign-in |
 | **Speed of a scan** | **Normal** | **Normal** sends at most 200 messages per second, and **Gentle** at most 50. Select **Gentle** if your router stops during a scan. |
 | **Scan known networks automatically** | Off | Starts a scan when you open the page **Devices** in a network that you scanned before. The scan runs once after each start of the app. |
-| **Text size** | 16 | Changes the size of the text in the window, from 12 to 22 |
-| **Records of devices** | None | **Delete all records…** removes all devices, names, and notes of all networks. |
 
-To restore the servers, click **Use the defaults**.
+- **Restore the servers:** Click **Use the defaults**.
+- **Restore all settings of a page:** Click the arrow next to the title of the page. The arrow appears after a change.
 
 > [!CAUTION]
 > You cannot restore deleted records.
@@ -684,7 +695,10 @@ The following shortcuts work in the lists of the devices and the networks:
 | --- | --- |
 | Select the next or the previous row | <kbd>↓</kbd> or <kbd>J</kbd>, <kbd>↑</kbd> or <kbd>K</kbd> |
 | Select the first or the last row | <kbd>Home</kbd> or <kbd>⌘↑</kbd>, <kbd>End</kbd> or <kbd>⌘↓</kbd> |
+| Move by one page | <kbd>Page Up</kbd>, <kbd>Page Down</kbd> |
+| Clear the selection, and close the details | <kbd>Esc</kbd> |
 | Copy the IP address of a device, or the BSSID of a network | <kbd>⌘C</kbd> |
 
 - **Move without the pointer:** To reach a control, press <kbd>Tab</kbd>.
+- **Sidebar:** The pages are one stop of the <kbd>Tab</kbd> key. Select a page with <kbd>↑</kbd> or <kbd>↓</kbd>, and press <kbd>Return</kbd>.
 - **Dialogs:** To close a dialog, press <kbd>Esc</kbd>.

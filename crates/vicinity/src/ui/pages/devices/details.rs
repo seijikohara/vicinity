@@ -3,12 +3,12 @@
 use std::net::IpAddr;
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Rems,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
+        clipboard::Clipboard,
         h_flex,
         input::{Input, Textarea},
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -36,10 +36,10 @@ use crate::{
     format,
     model::{PortCheck, Presence},
     settings::Settings,
-    theme::{BODY, CAPTION, tabular},
+    theme::{BODY, tabular},
     ui::{
         dialogs,
-        elements::{caption, fact, quiet_icon, section},
+        elements::{caption, facts, failure, field, quiet_icon, section},
     },
 };
 
@@ -108,7 +108,7 @@ impl DevicesPage {
             .child(render_facts(found.as_ref(), entry.vendor.as_deref(), cx))
             .when_some(found.as_ref(), |this, device| {
                 this.children(render_services(device, cx))
-                    .child(render_reasons(device, cx))
+                    .child(render_reasons(device))
             })
             .when_some(record.as_ref(), |this, record| {
                 this.child(render_history(record, &events, cx))
@@ -149,7 +149,7 @@ impl DevicesPage {
             .icon(IconName::X)
             .accessibility_label("Close the details")
             .tooltip("Close the details")
-            .on_click(cx.listener(|this, _, window, cx| this.select(None, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.close_details(window, cx)));
         let header = h_flex()
             .gap_2()
             .child(
@@ -348,29 +348,16 @@ impl DevicesPage {
                 })
             });
         let is_own = selected == PortScope::Own;
-        v_flex()
-            .gap_2()
-            .child(menu)
-            .when(is_own, |this| {
-                this.child(
-                    div().id("own-ports").test_support().child(
-                        Input::new(&self.own_ports)
-                            .small()
-                            .disabled(is_running)
-                            .aria_label("Own ports"),
-                    ),
-                )
-            })
-            .children(
-                self.ports_problem
-                    .clone()
-                    .filter(|_| is_own)
-                    .map(|problem| {
-                        problem_text(&problem, cx)
-                            .id("ports-problem")
-                            .test_support()
-                    }),
+        v_flex().gap_2().child(menu).when(is_own, |this| {
+            let input = Input::new(&self.own_ports)
+                .small()
+                .disabled(is_running)
+                .aria_label("Own ports");
+            this.child(
+                field(self.ports_problem.as_deref())
+                    .child(div().id("own-ports").test_support().child(input)),
             )
+        })
     }
 
     /// Shows the progress and the result of a check.
@@ -413,7 +400,12 @@ impl DevicesPage {
                     ),
                 )
             })
-            .children(check.error.as_deref().map(|error| problem_text(error, cx)))
+            .children(
+                check
+                    .error
+                    .as_deref()
+                    .map(|error| failure("ports-error", error)),
+            )
             .when(!check.is_running() && !check.open.is_empty(), |this| {
                 this.child(self.render_identification(key, check, cx))
             })
@@ -487,7 +479,7 @@ impl DevicesPage {
         v_flex()
             .gap_1()
             .child(section("Addresses"))
-            .children(rows.map(|(name, value)| fact(name, copyable(value), cx)))
+            .child(facts(rows.map(|(name, value)| (name, copyable(value)))))
             .when(is_private, |this| {
                 this.child(explanation(
                     "This is a private MAC address. The device invents it for each network to \
@@ -522,15 +514,10 @@ fn copyable(value: String) -> impl IntoElement {
         .gap_1()
         .child(div().flex_1().min_w_0().child(value.clone()))
         .child(
-            Button::new(SharedString::from(label.clone()))
-                .ghost()
-                .xsmall()
-                .icon(IconName::Copy)
+            Clipboard::new(SharedString::from(label.clone()))
+                .value(value)
                 .accessibility_label(label)
-                .tooltip("Copy")
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-                }),
+                .tooltip("Copy"),
         )
 }
 
@@ -551,14 +538,13 @@ fn render_facts(device: Option<&Device>, vendor: Option<&str>, cx: &App) -> Div 
             device.and_then(|device| device.latency).map(milliseconds),
         ),
     ];
-    let rows: Vec<Div> = rows
+    let rows = rows
         .into_iter()
-        .filter_map(|(name, value)| Some(fact(name, value?, cx)))
-        .collect();
+        .filter_map(|(name, value)| Some((name, value?)));
     v_flex()
         .gap_1()
         .child(section("Device"))
-        .children(rows)
+        .child(facts(rows))
         .when(device.is_none(), |this| {
             this.child(explanation(
                 "Scan the network to see the model and the services.",
@@ -608,26 +594,14 @@ fn methods(device: &Device) -> Vec<&'static str> {
     .collect()
 }
 
-fn render_reasons(device: &Device, cx: &App) -> Div {
+fn render_reasons(device: &Device) -> Div {
     let reasons = &device.classification.reasons;
+    let kind = (!reasons.is_empty()).then(|| ("Kind", v_flex().children(reasons.iter().cloned())));
+    let found_by = ("Found by", v_flex().child(methods(device).join(", ")));
     v_flex()
         .gap_1()
         .child(section("How Vicinity knows"))
-        .child(fact("Found by", methods(device).join(", "), cx))
-        .when(!reasons.is_empty(), |this| {
-            this.child(fact("Kind", v_flex().children(reasons.iter().cloned()), cx))
-        })
-}
-
-/// Shows why an operation failed. `problem` has no full stop.
-fn problem_text(problem: &str, cx: &App) -> Div {
-    h_flex()
-        .items_start()
-        .gap_1p5()
-        .text_size(CAPTION)
-        .text_color(cx.theme().red)
-        .child(Icon::new(IconName::CircleAlert).xsmall().mt_0p5())
-        .child(div().flex_1().min_w_0().child(format!("{problem}.")))
+        .child(facts([found_by].into_iter().chain(kind)))
 }
 
 fn render_progress(check: &PortCheck, cx: &App) -> Div {
@@ -702,6 +676,10 @@ fn describe_service(service: &Identification) -> Vec<String> {
     lines
 }
 
+/// Shows an open port and its service.
+///
+/// The `ListItem` of GPUI Kit reacts to the pointer, because the user selects
+/// it. A port has nothing to select.
 fn render_port(
     port: Port,
     service: Option<&Identification>,
@@ -809,12 +787,10 @@ fn render_history(record: &DeviceRecord, events: &[Event], cx: &App) -> Div {
     v_flex()
         .gap_2()
         .child(section("History"))
-        .child(
-            v_flex()
-                .gap_1()
-                .child(fact("First seen", format::date_time(record.first_seen), cx))
-                .child(fact("Last seen", format::date_time(record.last_seen), cx)),
-        )
+        .child(facts([
+            ("First seen", format::date_time(record.first_seen)),
+            ("Last seen", format::date_time(record.last_seen)),
+        ]))
         .children(rows)
 }
 

@@ -42,8 +42,6 @@ icons![
     Cable,
     Camera,
     Check,
-    ChevronDown,
-    ChevronRight,
     CircleAlert,
     CircleCheck,
     CircleQuestionMark,

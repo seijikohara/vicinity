@@ -1,29 +1,47 @@
 //! The rows of the Wi-Fi networks and their order.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, rc::Rc};
 
 use gpui_kit::{
-    App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
-    component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip},
+    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
+    WeakEntity, Window,
+    base::SelectionKey,
+    component::{
+        ActiveTheme as _, Icon, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        menu::PopupMenu,
+        table::{DataTable, TableDelegate, TableState},
+        tag::Tag,
+        tooltip::Tooltip,
+    },
     div,
     prelude::FluentBuilder as _,
     px, relative,
 };
-use vicinity_core::wifi::{Security, SignalQuality, Standard, WifiNetwork};
+use vicinity_core::{
+    MacAddress,
+    channel::Channel,
+    wifi::{Security, SignalQuality, Standard, WifiNetwork},
+};
 use vicinity_macos::location::LocationAccess;
 
 use super::WifiPage;
 use crate::{
     assets::IconName,
-    theme::{BODY, CAPTION, tabular},
-    ui::elements::{badge, tab_stop},
+    ui::{
+        elements::{badge, caption},
+        table::{self, Columns, Widths},
+    },
 };
 
-const ROW_HEIGHT: f32 = 32.;
-const HEADER_HEIGHT: f32 = 28.;
-/// The narrowest list with all columns.
-const WIDE: f32 = 900.;
+pub(super) const ROW_HEIGHT: Pixels = px(32.);
+pub(super) const BORDER: Pixels = px(1.);
+const NAME_MIN_WIDTH: f32 = 140.;
+const MIN_WIDTH: f32 = 64.;
+/// The narrowest table with all columns.
+const WIDE: f32 = 868.;
 
 /// A column, which also decides the order of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,12 +68,13 @@ impl Column {
         Self::Security,
     ];
 
-    /// Returns the columns that fit into the list.
-    fn visible(width: f32) -> impl Iterator<Item = Self> {
+    /// Returns the columns that fit into the table.
+    fn for_width(width: Pixels) -> Vec<Self> {
         let is_optional = |column| matches!(column, Self::Bssid | Self::Standard);
-        Self::ALL
-            .into_iter()
-            .filter(move |column| width >= WIDE || !is_optional(*column))
+        let columns = Self::ALL.into_iter();
+        columns
+            .filter(|column| width >= px(WIDE) || !is_optional(*column))
+            .collect()
     }
 
     const fn label(self) -> &'static str {
@@ -71,22 +90,16 @@ impl Column {
         }
     }
 
-    /// Creates a cell. The name uses the space that the other columns leave.
-    fn cell(self) -> Div {
-        let width = match self {
-            Self::Name => return h_flex().flex_1().min_w_0(),
-            Self::Bssid => 136.,
-            Self::Band => 60.,
-            Self::Channel | Self::Width => 72.,
-            Self::Signal => 112.,
-            Self::Standard => 68.,
-            Self::Security => 112.,
-        };
-        h_flex()
-            .flex_none()
-            .w(px(width))
-            // The numbers before the signal end at the right edge.
-            .when(self == Self::Signal, |this| this.pl_2())
+    const fn width(self) -> f32 {
+        match self {
+            Self::Name => NAME_MIN_WIDTH,
+            Self::Bssid => 152.,
+            Self::Band => 76.,
+            Self::Channel | Self::Width => 88.,
+            Self::Signal => 128.,
+            Self::Standard => 92.,
+            Self::Security => 128.,
+        }
     }
 
     const fn is_number(self) -> bool {
@@ -207,7 +220,8 @@ fn short_name(standard: Standard) -> &'static str {
     name.split_once(" (").map_or(name, |(short, _)| short)
 }
 
-/// Shows the strength as a number and as a bar.
+/// Shows the strength as a number and as a bar. The `Progress` of GPUI Kit
+/// describes a running task to a screen reader, so it cannot show a strength.
 fn render_signal(rssi: i32, cx: &App) -> Div {
     /// The limits of the bar in dBm.
     const RANGE: (i32, i32) = (-90, -30);
@@ -257,142 +271,231 @@ pub(super) fn render_security(security: Security, cx: &App) -> Div {
         })
 }
 
-fn render_cell(
-    column: Column,
-    network: &WifiNetwork,
-    access: LocationAccess,
-    cx: &App,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let cell = column.cell().when(column.is_number(), Styled::justify_end);
-    match column {
-        Column::Name => cell
-            .gap_2()
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .when(network.ssid.is_none(), |this| {
-                        this.text_color(theme.muted_foreground)
-                    })
-                    .child(name(network.ssid.as_deref(), access)),
-            )
-            .when(network.is_current, |this| {
-                this.child(badge("Connected", theme.primary))
-            }),
-        Column::Bssid => cell
-            .text_color(theme.muted_foreground)
-            .child(network.bssid.map_or("–".into(), |bssid| bssid.to_string())),
-        Column::Band => cell.child(network.channel.band.name()),
-        Column::Channel => cell.child(network.channel.number.to_string()),
-        Column::Width => cell.child(format!("{} MHz", network.channel.width.mhz())),
-        Column::Signal => cell.child(render_signal(network.rssi, cx)),
-        Column::Standard => cell.child(network.standard.map_or("–", short_name)),
-        Column::Security => cell.child(render_security(network.security, cx)),
+/// What identifies a network in the list.
+#[derive(Debug, PartialEq)]
+enum Identity<'a> {
+    /// A network that the app recognizes in the next scan.
+    AccessPoint(MacAddress, Option<&'a str>, Channel),
+    /// A network without a BSSID. All values together identify the network, but
+    /// only in the results of one scan.
+    Reading(&'a WifiNetwork),
+}
+
+impl<'a> Identity<'a> {
+    fn of(network: &'a WifiNetwork) -> Self {
+        network.bssid.map_or(Self::Reading(network), |bssid| {
+            Self::AccessPoint(bssid, network.ssid.as_deref(), network.channel)
+        })
     }
 }
 
-/// Shows a network.
-pub(super) fn render_row(
-    network: &WifiNetwork,
-    (index, count): (usize, usize),
-    is_selected: bool,
-    access: LocationAccess,
-    width: f32,
-    cx: &mut Context<WifiPage>,
-) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let label = format!(
-        "{}, {}, channel {}, {} dBm, {}, security: {}",
-        name(network.ssid.as_deref(), access),
-        network.channel.band.name(),
-        network.channel.number,
-        network.rssi,
-        SignalQuality::of(network.rssi).name(),
-        network.security.name()
-    );
-    h_flex()
-        .id(("network", index))
-        .test_support()
-        .role(Role::ListItem)
-        .aria_label(label)
-        .aria_selected(is_selected)
-        .aria_position_in_set(index + 1)
-        .aria_size_of_set(count)
-        .flex_none()
-        .w_full()
-        .h(px(ROW_HEIGHT))
-        .px_4()
-        .gap_3()
-        .text_size(BODY)
-        .font_features(tabular())
-        .cursor_default()
-        .when(is_selected, |this| this.bg(theme.list_active))
-        .when(!is_selected, |this| {
-            this.hover(|this| this.bg(theme.list_hover))
-        })
-        .children(Column::visible(width).map(|column| render_cell(column, network, access, cx)))
-        .when_some(network.security.weakness(), |this, weakness| {
-            this.tooltip(move |window, cx| Tooltip::new(weakness).build(window, cx))
-        })
-        .on_click(cx.listener(move |this, _, window, cx| this.select_row(index, window, cx)))
+/// Returns whether both values describe the same network.
+pub(super) fn is_same(first: &WifiNetwork, second: &WifiNetwork) -> bool {
+    Identity::of(first) == Identity::of(second)
 }
 
-/// Shows the names of the columns. A click changes the order.
-pub(super) fn render_header(
-    order: Order,
-    width: f32,
-    cx: &mut Context<WifiPage>,
-) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let (text, border) = (theme.foreground, theme.border);
-    let muted = theme.muted_foreground;
-    let cells: Vec<_> = Column::visible(width)
-        .map(|column| {
-            let is_active = order.column == column;
-            let icon = if order.is_descending {
-                IconName::ArrowDown
-            } else {
-                IconName::ArrowUp
-            };
-            let label = match (is_active, order.is_descending) {
-                (true, true) => format!("Sort by {}, now descending", column.label()),
-                (true, false) => format!("Sort by {}, now ascending", column.label()),
-                _ => format!("Sort by {}", column.label()),
-            };
-            let button = h_flex()
-                .id(column.label())
-                .test_support()
-                .role(Role::Button)
-                .aria_label(label)
-                .h_full()
-                .gap_1()
-                .cursor_pointer()
-                .when(is_active, |this| this.text_color(text))
-                .hover(move |this| this.text_color(text))
-                .child(column.label())
-                .when(is_active, |this| this.child(Icon::new(icon).xsmall()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.order.select(column);
-                    this.arrange(cx);
-                }));
-            column
-                .cell()
-                .h_full()
-                .when(column.is_number(), Styled::justify_end)
-                .child(tab_stop(button, cx))
-        })
-        .collect();
-    h_flex()
-        .flex_none()
-        .h(px(HEADER_HEIGHT))
-        .px_4()
-        .gap_3()
-        .border_b_1()
-        .border_color(border)
-        .text_size(CAPTION)
-        .text_color(muted)
-        .children(cells)
+/// The content of the table.
+pub(super) struct NetworkTable {
+    page: WeakEntity<WifiPage>,
+    pub rows: Rc<[WifiNetwork]>,
+    pub order: Order,
+    pub access: LocationAccess,
+    /// The text of a table without rows.
+    pub placeholder: &'static str,
+    columns: Vec<Column>,
+    widths: Widths<Column>,
+}
+
+impl Columns for NetworkTable {
+    type Key = Column;
+
+    fn keys(&self) -> &[Column] {
+        &self.columns
+    }
+
+    fn widths(&mut self) -> &mut Widths<Column> {
+        &mut self.widths
+    }
+}
+
+impl NetworkTable {
+    pub fn state(window: &mut Window, cx: &mut Context<WifiPage>) -> Entity<TableState<Self>> {
+        let table = Self {
+            page: cx.weak_entity(),
+            rows: Rc::default(),
+            order: Order::default(),
+            access: LocationAccess::Allowed,
+            placeholder: "",
+            columns: Column::ALL.to_vec(),
+            widths: Widths::default(),
+        };
+        cx.new(|cx| table::state(TableState::new(table, window, cx)))
+    }
+
+    /// Shows the table with the columns that fit into a width.
+    pub fn render(
+        state: &Entity<TableState<Self>>,
+        width: Pixels,
+        cx: &mut App,
+    ) -> DataTable<Self> {
+        let columns = Column::for_width(width);
+        if state.read(cx).delegate().columns != columns {
+            table::update(state, cx, |table| table.columns = columns);
+        }
+        table::table(state, "Networks nearby", ROW_HEIGHT)
+    }
+
+    /// Returns the height that shows all rows.
+    pub fn height(rows: usize) -> Pixels {
+        // A table without rows has space for the explanation.
+        table::HEADER_HEIGHT + ROW_HEIGHT * rows.max(2) as f32 + BORDER * 2.
+    }
+}
+
+impl TableDelegate for NetworkTable {
+    fn columns_count(&self, _: &App) -> usize {
+        self.columns.len()
+    }
+
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows.len()
+    }
+
+    fn column(&self, index: usize, _: &App) -> table::Column {
+        let column = self.columns[index];
+        let width = self.widths.get(&column, column.width());
+        if column == Column::Name {
+            // The name uses the width that the other columns leave.
+            return table::column(column.label(), width, NAME_MIN_WIDTH).resizable(false);
+        }
+        table::column(column.label(), width, MIN_WIDTH)
+            .when(column.is_number(), table::Column::text_right)
+    }
+
+    fn fill_column(&self, index: usize, _: &App) -> bool {
+        self.columns[index] == Column::Name
+    }
+
+    /// Shows a button that changes the order. The Tab key does not reach the sort
+    /// icon of the table.
+    fn render_th(
+        &mut self,
+        index: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let column = self.columns[index];
+        let (icon, state) = if self.order.is_descending {
+            (IconName::ArrowDown, ", now descending")
+        } else {
+            (IconName::ArrowUp, ", now ascending")
+        };
+        let is_active = self.order.column == column;
+        let state = if is_active { state } else { "" };
+        let page = self.page.clone();
+        h_flex()
+            .w_full()
+            .when(column.is_number(), Styled::justify_end)
+            .child(
+                Button::new(column.label())
+                    .text()
+                    .xsmall()
+                    .accessibility_label(format!("Sort by {}{state}", column.label()))
+                    .child(column.label())
+                    .when(is_active, |this| this.child(Icon::new(icon).xsmall()))
+                    .on_click(move |_, _, cx| {
+                        page.update(cx, |page, cx| page.sort(column, cx)).ok();
+                    }),
+            )
+    }
+
+    fn row_key(&self, index: usize, _: &App) -> Option<SelectionKey> {
+        let key = format!("{:?}", Identity::of(self.rows.get(index)?));
+        Some(SharedString::from(key).into())
+    }
+
+    fn row_label(&self, index: usize, _: &App) -> Option<SharedString> {
+        let network = self.rows.get(index)?;
+        let label = format!(
+            "{}, {}, channel {}, {} dBm, {}, security: {}",
+            name(network.ssid.as_deref(), self.access),
+            network.channel.band.name(),
+            network.channel.number,
+            network.rssi,
+            SignalQuality::of(network.rssi).name(),
+            network.security.name()
+        );
+        Some(label.into())
+    }
+
+    fn render_tr(
+        &mut self,
+        index: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        div().id(("network", index)).cursor_default().when_some(
+            self.rows[index].security.weakness(),
+            |this, weakness| {
+                this.tooltip(move |window, cx| Tooltip::new(weakness).build(window, cx))
+            },
+        )
+    }
+
+    fn render_td(
+        &mut self,
+        row: usize,
+        column: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let network = &self.rows[row];
+        let muted = cx.theme().muted_foreground;
+        match self.columns[column] {
+            Column::Name => h_flex()
+                .size_full()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(name(network.ssid.as_deref(), self.access))
+                        .when(network.ssid.is_none(), |this| this.text_color(muted)),
+                )
+                .when(network.is_current, |this| {
+                    this.child(badge("Connected", Tag::primary()))
+                }),
+            Column::Bssid => {
+                table::text(network.bssid.map_or("–".into(), |id| id.to_string())).text_color(muted)
+            }
+            Column::Band => table::text(network.channel.band.name()),
+            Column::Channel => table::text(network.channel.number.to_string()),
+            Column::Width => table::text(format!("{} MHz", network.channel.width.mhz())),
+            Column::Signal => render_signal(network.rssi, cx).size_full(),
+            Column::Standard => table::text(network.standard.map_or("–", short_name)),
+            Column::Security => render_security(network.security, cx).size_full(),
+        }
+    }
+
+    fn context_menu(
+        &mut self,
+        index: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let bssid = self.rows.get(index).and_then(|network| network.bssid);
+        let bssid = bssid.map(|bssid| bssid.to_string());
+        table::copy_item(menu, "Copy the BSSID", "Copied the BSSID", bssid)
+    }
+
+    fn render_empty(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        caption(self.placeholder, cx).p_4()
+    }
 }
 
 #[cfg(test)]
@@ -441,6 +544,21 @@ mod tests {
         assert_eq!(count("yuzu 6 ghz"), 1);
         assert_eq!(count("802.11be"), 2);
         assert_eq!(count("nothing"), 0);
+    }
+
+    #[test]
+    fn only_a_bssid_identifies_a_network_with_another_signal() {
+        let first = demo::networks(true).remove(0);
+        let mut second = first.clone();
+        second.rssi -= 10;
+        assert!(is_same(&first, &second));
+        let hide = |network: &WifiNetwork| WifiNetwork {
+            bssid: None,
+            ..network.clone()
+        };
+        assert!(!is_same(&hide(&first), &hide(&second)));
+        assert!(!is_same(&first, &hide(&first)));
+        assert!(is_same(&hide(&first), &hide(&first)));
     }
 
     #[test]
