@@ -28,13 +28,14 @@ pub const WIDTH: f32 = 220.;
 
 impl Page {
     /// The pages in the order of the sidebar.
-    pub const ALL: [Self; 3] = [Self::Diagnosis, Self::Devices, Self::Wifi];
+    pub const ALL: [Self; 4] = [Self::Diagnosis, Self::Devices, Self::Wifi, Self::Interfaces];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Diagnosis => "Diagnosis",
             Self::Devices => "Devices",
             Self::Wifi => "Wi-Fi",
+            Self::Interfaces => "Interfaces",
         }
     }
 
@@ -43,6 +44,7 @@ impl Page {
             Self::Diagnosis => IconName::Activity,
             Self::Devices => IconName::MonitorSmartphone,
             Self::Wifi => IconName::Wifi,
+            Self::Interfaces => IconName::Network,
         }
     }
 }
@@ -129,7 +131,7 @@ impl Shell {
                         .child(caption(format::digits(count), cx).font_features(tabular())),
                 )
             }
-            Page::Wifi => None,
+            Page::Wifi | Page::Interfaces => None,
         }
     }
 

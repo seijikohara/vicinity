@@ -14,6 +14,7 @@
 //!    to stop.
 //! 7. [`wifi::state`] and [`wifi::scan`] read the radio. On the main thread,
 //!    [`location::LocationPermission`] requests the permission for the names.
+//! 8. [`interfaces()`] reads all network interfaces with their counters.
 //!
 //! [`show_earlier_instance`], [`WindowFrame`], [`read_text`], and [`write_text`]
 //! serve the window of the app.
@@ -33,6 +34,7 @@ mod echo;
 mod error;
 mod identify;
 mod instance;
+mod interfaces;
 pub mod local_network;
 pub mod location;
 mod lookup;
@@ -54,6 +56,7 @@ pub use defaults::{read_text, write_text};
 pub use error::Error;
 pub use identify::identify_services;
 pub use instance::show_earlier_instance;
+pub use interfaces::interfaces;
 pub use neighbors::neighbors;
 pub use ports::{PortEvent, SelectedDevice, check_ports};
 pub use scan::{ScanPace, ScanProgress, ScanResult, scan, scan_at};

@@ -9,8 +9,11 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use futures_channel::{mpsc, oneshot};
@@ -22,6 +25,7 @@ use vicinity_core::{
     device::Device,
     diagnosis::{LocalNetworkAccess, Measurements, Portal, Signal, Stage, Target, diagnose},
     identification::{Certificate, Identification, Note, WebPage},
+    interfaces::InterfaceReading,
     inventory::{Coverage, NetworkId},
     network::{Interface, InterfaceKind, Ipv4Network, Ipv6Network, NetworkConfiguration},
     port_pace::SILENT_PORTS,
@@ -38,8 +42,10 @@ use vicinity_macos::{
 };
 
 mod devices;
+mod interfaces;
 
 pub use devices::{devices, inventory, new_devices, present_devices};
+pub use interfaces::{interface_configuration, interface_reading, problem_reading};
 
 /// The time that the monitor covers with one result in each second.
 const WINDOW: usize = 60;
@@ -133,6 +139,8 @@ pub enum Story {
     Office,
     /// Nothing is connected.
     Offline,
+    /// Several interfaces have a connection.
+    Interfaces,
 }
 
 /// A destination of the measurements.
@@ -223,6 +231,9 @@ fn create_snapshot(story: Story, rssi: i32, destinations: &[Destination]) -> Sna
         _ => (Some(interface()), true),
     };
     let mut configuration = interface.map(configuration_of).unwrap_or_default();
+    if story == Story::Interfaces {
+        configuration = interface_configuration();
+    }
     if story == Story::Office {
         configuration.interfaces.push(Interface {
             name: "utun4".into(),
@@ -377,6 +388,12 @@ pub struct DemoEngine {
     pub speed: Option<Speed>,
     /// More devices that a scan finds.
     pub visitors: Vec<Device>,
+    /// Creates the interfaces from the start and the number of the reading.
+    pub interfaces: fn(Instant, u32) -> InterfaceReading,
+    /// The time of the first reading of the interfaces.
+    pub start: Instant,
+    /// The number of the next reading of the interfaces.
+    pub round: AtomicU32,
 }
 
 /// Returns what the invented file server tells about a port.
@@ -445,6 +462,9 @@ impl Default for DemoEngine {
             calls: Arc::default(),
             speed: Some(speed()),
             visitors: Vec::new(),
+            interfaces: interface_reading,
+            start: Instant::now(),
+            round: AtomicU32::new(0),
         }
     }
 }
@@ -496,6 +516,15 @@ impl Engine for DemoEngine {
     fn configuration(&self) -> Result<NetworkConfiguration, Error> {
         let configuration = self.configuration.lock();
         Ok(configuration.expect("no test panics here").clone())
+    }
+
+    fn interfaces(&self) -> Result<InterfaceReading, Error> {
+        self.note("read the interfaces".into());
+        if self.fails {
+            return Err(Error::Io(std::io::Error::other("no list")));
+        }
+        let round = self.round.fetch_add(1, Ordering::Relaxed);
+        Ok((self.interfaces)(self.start, round))
     }
 
     fn network(&self, _: &Interface) -> Option<NetworkId> {

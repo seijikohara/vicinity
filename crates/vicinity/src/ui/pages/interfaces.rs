@@ -1,0 +1,581 @@
+//! The page with the network interfaces of this Mac.
+
+use std::collections::HashMap;
+
+use gpui_kit::{
+    App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window,
+    component::{
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        scroll::Scrollbar,
+        tooltip::Tooltip,
+        v_flex,
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px, relative,
+};
+use vicinity_core::{
+    interfaces::{InterfaceDetails, InterfaceState},
+    network::InterfaceKind,
+};
+
+use crate::{
+    actions::{Refresh, dispatch},
+    assets::IconName,
+    format,
+    model::{Fact, Interfaces},
+    theme::{BODY, CAPTION, tabular},
+    ui::elements::{
+        Placeholder, badge, banner, caption, copy, fact, quiet_icon, reading, section, tab_stop,
+    },
+};
+
+/// The narrowest column that shows a complete IPv6 address with its kind.
+const COLUMN_WIDTH: f32 = 400.;
+/// The distance of the values from the edge of the box. The values start below
+/// the title.
+const INDENT: f32 = 39.;
+
+/// Shows the state and the values of each interface.
+pub struct InterfacesPage {
+    focus: FocusHandle,
+    model: Entity<Interfaces>,
+    /// The interfaces that the user opened or closed. The others are open while
+    /// they are in use.
+    open: HashMap<String, bool>,
+    scroll: ScrollHandle,
+    _model_changes: Subscription,
+}
+
+impl Focusable for InterfacesPage {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+const fn kind_icon(kind: InterfaceKind) -> IconName {
+    match kind {
+        InterfaceKind::WiFi => IconName::Wifi,
+        InterfaceKind::Ethernet => IconName::Cable,
+        InterfaceKind::Vpn => IconName::Lock,
+        InterfaceKind::Loopback => IconName::Laptop,
+        InterfaceKind::Other => IconName::Network,
+    }
+}
+
+/// Names the private content of the copied text.
+fn privacy_notice(details: &InterfaceDetails) -> Option<&'static str> {
+    let interface = &details.interface;
+    let has_address = !interface.ipv4.is_empty() || !interface.ipv6.is_empty();
+    match (has_address, interface.mac.is_some()) {
+        (true, true) => Some(
+            "The text contains your IP addresses and your hardware address (MAC). Remove them \
+             before you publish the text.",
+        ),
+        (true, false) => {
+            Some("The text contains your IP addresses. Remove them before you publish the text.")
+        }
+        (false, true) => Some(
+            "The text contains your hardware address (MAC). Remove it before you publish the \
+             text.",
+        ),
+        (false, false) => None,
+    }
+}
+
+impl InterfacesPage {
+    pub fn new(model: Entity<Interfaces>, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            _model_changes: cx.observe(&model, |_, _, cx| cx.notify()),
+            model,
+            open: HashMap::new(),
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    fn is_open(&self, details: &InterfaceDetails) -> bool {
+        let choice = self.open.get(&details.interface.name);
+        choice.copied().unwrap_or_else(|| details.is_in_use())
+    }
+
+    fn copy_details(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        // The interface can disappear before the click.
+        let Some(details) = model.interface(name) else {
+            return;
+        };
+        let (text, title) = (model.text(details), details.title());
+        copy(text, "Copied the details", title, window, cx);
+    }
+
+    fn render_group(
+        &self,
+        title: &'static str,
+        group: &[&InterfaceDetails],
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if group.is_empty() {
+            return None;
+        }
+        let rows: Vec<_> = group
+            .iter()
+            .map(|details| self.render_interface(details, cx))
+            .collect();
+        Some(
+            v_flex()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(section(title))
+                        .child(caption(format::digits(group.len()), cx).font_features(tabular())),
+                )
+                .children(rows),
+        )
+    }
+
+    fn render_interface(
+        &self,
+        details: &InterfaceDetails,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let model = self.model.read(cx);
+        let is_default = model.is_default(details);
+        let problems = model.problems(details);
+        let is_open = self.is_open(details);
+        let theme = cx.theme();
+        let name = details.interface.name.clone();
+        let title = details.title();
+        let state = details.state.name();
+        let (chevron, color) = (
+            if is_open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            },
+            if details.state == InterfaceState::Connected {
+                theme.green
+            } else {
+                theme.muted_foreground
+            },
+        );
+        let id = SharedString::from(format!("interface-{name}"));
+        let header = tab_stop(h_flex().id(id).test_support(), cx)
+            .role(Role::Button)
+            .aria_label(if problems.is_empty() {
+                format!("{title}, {state}")
+            } else {
+                format!("{title}, {state}, with a problem")
+            })
+            .aria_expanded(is_open)
+            .min_h(px(36.))
+            .px_3()
+            .gap_2p5()
+            .rounded(theme.radius)
+            .cursor_default()
+            .hover(|this| this.bg(theme.list_hover))
+            .active(|this| this.bg(theme.list_active))
+            .child(quiet_icon(kind_icon(details.interface.kind), cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(BODY)
+                            .font_medium()
+                            .child(title),
+                    )
+                    .when(is_default, |this| {
+                        this.child(badge("Main connection", theme.primary))
+                    })
+                    .when(!problems.is_empty(), |this| {
+                        this.child(
+                            Icon::new(IconName::TriangleAlert)
+                                .small()
+                                .text_color(theme.yellow),
+                        )
+                    }),
+            )
+            .child(div().text_size(CAPTION).text_color(color).child(state))
+            .child(quiet_icon(chevron, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open.insert(name.clone(), !is_open);
+                cx.notify();
+            }));
+        let content = is_open.then(|| self.render_details(details, &problems, cx));
+        v_flex()
+            .flex_none()
+            .border_1()
+            .border_color(cx.theme().border)
+            .rounded(cx.theme().radius_lg)
+            .p_px()
+            .child(header)
+            .children(content)
+    }
+
+    fn render_details(
+        &self,
+        details: &InterfaceDetails,
+        problems: &[String],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let facts = self.model.read(cx).facts(details);
+        let name = details.interface.name.clone();
+        let problems = problems.iter().map(|problem| {
+            h_flex()
+                .items_start()
+                .gap_2()
+                .text_size(BODY)
+                .line_height(relative(1.5))
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .small()
+                        .mt_0p5()
+                        .text_color(cx.theme().yellow),
+                )
+                .child(div().flex_1().min_w_0().child(problem.clone()))
+        });
+        let columns = [("network", &facts.network), ("link", &facts.link)]
+            .into_iter()
+            .filter(|(_, facts)| !facts.is_empty())
+            .map(|(group, facts)| {
+                let id = format!("{name}-{group}");
+                v_flex()
+                    .flex_1()
+                    .min_w(px(COLUMN_WIDTH))
+                    .gap_0p5()
+                    .children(render_facts(&id, facts, cx))
+            });
+        let button = Button::new(SharedString::from(format!("copy-{name}")))
+            .outline()
+            .small()
+            .icon(IconName::Copy)
+            .label("Copy details")
+            .accessibility_label(format!("Copy the details of {}", details.title()))
+            .on_click({
+                let name = name.clone();
+                cx.listener(move |this, _, window, cx| this.copy_details(&name, window, cx))
+            });
+        v_flex()
+            .gap_3()
+            .pl(px(INDENT))
+            .pr_3()
+            .pt_1()
+            .pb_3()
+            .children(problems)
+            .child(
+                h_flex()
+                    .items_start()
+                    .flex_wrap()
+                    .gap_x_6()
+                    .gap_y_0p5()
+                    .children(columns),
+            )
+            .child(
+                h_flex().gap_3().child(button.flex_none()).children(
+                    privacy_notice(details).map(|text| caption(text, cx).flex_1().min_w_0()),
+                ),
+            )
+    }
+
+    /// Shows the reason if macOS did not return the interfaces.
+    fn render_error(&self, cx: &App) -> Option<Div> {
+        let error = self.model.read(cx).error()?;
+        let content = h_flex()
+            .id("interfaces-error")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .child(format!("{error}. The page shows the previous values."));
+        Some(banner(IconName::CircleAlert, cx.theme().red, content, cx))
+    }
+}
+
+/// Shows the values of a group. A click on a value copies the value.
+fn render_facts(group: &str, facts: &[Fact], cx: &App) -> Vec<Div> {
+    let mut previous = "";
+    let mut rows = Vec::with_capacity(facts.len());
+    for (index, item) in facts.iter().enumerate() {
+        // The name appears only once for several values.
+        let name = if item.name == previous { "" } else { item.name };
+        previous = item.name;
+        let id = SharedString::from(format!("{group}-{index}"));
+        rows.push(fact(name, render_value(id, item, cx), cx));
+    }
+    rows
+}
+
+fn render_value(id: SharedString, fact: &Fact, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let (name, copied) = (fact.name, fact.copied.clone());
+    let value = tab_stop(div().id(id).test_support(), cx)
+        .role(Role::Button)
+        .aria_label(format!("Copy {name} {}", fact.value))
+        .min_w_0()
+        // The border and the padding do not move the text.
+        .ml(px(-5.))
+        .my(px(-1.))
+        .px_1()
+        .rounded(theme.radius)
+        .cursor_pointer()
+        .hover(|this| this.bg(theme.list_hover))
+        .active(|this| this.bg(theme.list_active))
+        .tooltip(|window, cx| Tooltip::new("Click to copy").build(window, cx))
+        .child(fact.value.clone())
+        .on_click(move |_, window, cx| {
+            copy(
+                copied.clone(),
+                "Copied the value",
+                copied.clone(),
+                window,
+                cx,
+            );
+        });
+    h_flex()
+        .min_w_0()
+        .gap_1()
+        .child(value)
+        .children(fact.note.clone().map(|note| caption(note, cx).flex_none()))
+}
+
+impl Render for InterfacesPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = v_flex()
+            .id("interfaces")
+            .size_full()
+            .track_focus(&self.focus);
+        let model = self.model.read(cx);
+        let Some(interfaces) = model.reading().map(|reading| reading.interfaces.clone()) else {
+            return page.child(match model.error() {
+                Some(error) => {
+                    Placeholder::new(IconName::CircleAlert, "Vicinity cannot read the interfaces")
+                        .explanation(format!("{error}."))
+                        .action(
+                            Button::new("read-again")
+                                .primary()
+                                .label("Try again")
+                                .on_click(dispatch(Refresh)),
+                        )
+                        .render(cx)
+                }
+                None => reading("Reading the interfaces", cx),
+            });
+        };
+        let (used, unused): (Vec<_>, Vec<_>) =
+            interfaces.iter().partition(|details| details.is_in_use());
+        let content = v_flex()
+            .id("interfaces-content")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .gap_5()
+            .p_4()
+            .children(self.render_group("In use", &used, cx))
+            .children(self.render_group("Not in use", &unused, cx));
+        page.children(self.render_error(cx)).child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(content)
+                .child(Scrollbar::vertical(&self.scroll)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+    use vicinity_core::interfaces::InterfaceReading;
+
+    use super::*;
+    use crate::{
+        demo::{self, DemoEngine},
+        ui::{Page, testing::TestWindow},
+    };
+
+    fn readings(test: &TestWindow) -> usize {
+        let calls = test.calls();
+        let is_reading = |call: &&String| *call == "read the interfaces";
+        calls.iter().filter(is_reading).count()
+    }
+
+    fn wait(cx: &mut TestAppContext, seconds: u64) {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        cx.run_until_parked();
+    }
+
+    fn clipboard(cx: &mut TestAppContext) -> String {
+        let item = cx.read_from_clipboard();
+        item.and_then(|item| item.text()).unwrap()
+    }
+
+    /// Returns the value of a fact with its note, such as the speed.
+    fn fact(test: &TestWindow, cx: &mut TestAppContext, interface: &str, name: &str) -> Fact {
+        cx.update(|cx| {
+            let model = test.shell.read(cx).interfaces().read(cx);
+            let facts = model.facts(model.interface(interface).unwrap());
+            let mut facts = facts.network.into_iter().chain(facts.link);
+            facts.find(|fact| fact.name == name).unwrap()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_page_reads_only_while_it_is_visible(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
+        assert_eq!(readings(&test), 0);
+        test.update(cx, |window, cx| window.press("cmd-4", cx));
+        assert_eq!(readings(&test), 1);
+        wait(cx, 2);
+        assert_eq!(readings(&test), 2);
+        test.update(cx, |window, cx| window.press("cmd-1", cx));
+        wait(cx, 20);
+        assert_eq!(readings(&test), 2);
+    }
+
+    #[gpui_kit::test]
+    fn the_speed_needs_two_readings_after_each_visit(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        assert_eq!(fact(&test, cx, "en0", "Received").note, None);
+        wait(cx, 2);
+        let received = fact(&test, cx, "en0", "Received");
+        assert_eq!(received.value, "48.2 GB");
+        assert_eq!(received.note.as_deref(), Some("9.2 Mbit/s"));
+        test.update(cx, |window, cx| window.press("cmd-1", cx));
+        test.update(cx, |window, cx| window.press("cmd-4", cx));
+        assert_eq!(fact(&test, cx, "en0", "Received").note, None);
+    }
+
+    #[gpui_kit::test]
+    fn another_interface_with_the_same_name_has_no_speed(cx: &mut TestAppContext) {
+        /// Replaces the adapter `en7` by another one with larger counters.
+        fn replaced(start: Instant, round: u32) -> InterfaceReading {
+            let mut reading = demo::interface_reading(start, round);
+            for details in &mut reading.interfaces {
+                if details.interface.name == "en7" && round > 0 {
+                    details.interface.index += 1;
+                    if let Some(traffic) = &mut details.traffic {
+                        traffic.received = 1 << 40;
+                    }
+                }
+            }
+            reading
+        }
+        let engine = DemoEngine {
+            interfaces: replaced,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Interfaces, engine);
+        wait(cx, 2);
+        assert_eq!(fact(&test, cx, "en7", "Received").note, None);
+        assert!(fact(&test, cx, "en0", "Received").note.is_some());
+        wait(cx, 2);
+        let speed = fact(&test, cx, "en7", "Received").note;
+        assert_eq!(speed.as_deref(), Some("0 kbit/s"));
+    }
+
+    #[gpui_kit::test]
+    fn an_interface_without_a_connection_is_closed(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        test.update(cx, |window, _| {
+            assert!(window.try_find("copy-en0").is_some());
+            assert!(window.try_find("copy-en1").is_none());
+        });
+        test.update(cx, |window, cx| window.click("interface-en1", cx));
+        test.update(cx, |window, cx| window.click("interface-en0", cx));
+        // The choice stays after the next reading.
+        wait(cx, 2);
+        test.update(cx, |window, _| {
+            assert!(window.try_find("copy-en0").is_none());
+            assert!(window.try_find("copy-en1").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_click_copies_a_value(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        test.update(cx, |window, cx| window.click("en0-network-0", cx));
+        assert_eq!(clipboard(cx), "192.0.2.23");
+        test.update(cx, |window, cx| window.click("en0-link-0", cx));
+        assert_eq!(clipboard(cx), "02:00:5e:10:00:09");
+    }
+
+    #[gpui_kit::test]
+    fn a_button_copies_all_values_of_an_interface(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        wait(cx, 2);
+        test.update(cx, |window, cx| window.click("copy-en0", cx));
+        let text = clipboard(cx);
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines[0], "Wi-Fi (en0)");
+        for line in [
+            "State: Connected, main connection",
+            "IPv4: 192.0.2.23/24, Public",
+            "IPv6: 2001:db8:4:0:5c1d:7e02:93ab:41f6/64, Temporary",
+            "Router: 192.0.2.1",
+            "Name server: 2001:db8:4::1",
+            "Search domain: home.example",
+            "MAC: 02:00:5e:10:00:09",
+            "Link speed: 864 Mbit/s",
+            "MTU: 1,500 bytes",
+            "Received: 48.2 GB, 9.2 Mbit/s",
+            "Errors: None",
+        ] {
+            assert!(lines.contains(&line), "{line} is not in {text}");
+        }
+        assert!(text.contains("DHCP lease: Until "), "{text}");
+    }
+
+    #[gpui_kit::test]
+    fn a_problem_has_an_explanation(cx: &mut TestAppContext) {
+        let engine = DemoEngine {
+            interfaces: demo::problem_reading,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Interfaces, engine);
+        (0..3).for_each(|_| wait(cx, 2));
+        test.update(cx, |window, cx| window.click("copy-en7", cx));
+        let text = clipboard(cx);
+        assert!(
+            text.contains("Problem: The number of errors keeps rising"),
+            "{text}"
+        );
+        assert!(text.contains("has the same range 192.0.2.0/24"), "{text}");
+        assert!(text.contains("Errors: 1,225 received, 3 sent"), "{text}");
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reading_can_start_again(cx: &mut TestAppContext) {
+        let engine = DemoEngine {
+            fails: true,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Interfaces, engine);
+        test.update(cx, |window, cx| window.click("read-again", cx));
+        assert_eq!(readings(&test), 2);
+    }
+
+    #[test]
+    fn the_notice_names_the_private_content() {
+        let reading = demo::interface_reading(Instant::now(), 0);
+        let notice = |name: &str| {
+            let mut interfaces = reading.interfaces.iter();
+            let details = interfaces.find(|details| details.interface.name == name);
+            privacy_notice(details.unwrap()).unwrap_or_default()
+        };
+        assert!(notice("en0").contains("IP addresses and your hardware address"));
+        assert!(notice("utun4").contains("your IP addresses."));
+        assert!(notice("en1").contains("your hardware address (MAC)."));
+    }
+}

@@ -20,6 +20,9 @@
 //! - Wi-Fi page: pass the networks nearby to [`channel_analysis::analyze`] for
 //!   each [`channel::Band`]. [`channel::Channel::frequencies`] returns the
 //!   edges of a network for the chart.
+//! - Interfaces page: pass each [`interfaces::InterfaceReading`] to
+//!   [`interfaces::TrafficMeter::observe`]. The meter returns the speed of each
+//!   interface and the sentences about its problems.
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +35,7 @@ pub mod device;
 pub mod diagnosis;
 mod error;
 pub mod identification;
+pub mod interfaces;
 pub mod inventory;
 mod mac;
 pub mod network;
