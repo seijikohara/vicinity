@@ -69,6 +69,10 @@ pub struct NetworkRecord {
     /// not new, because no scan asked for the device before.
     #[serde(default)]
     scanned: Vec<ScanRange>,
+    /// Whether a scan asked all devices over IPv6, and did not end early. The
+    /// scans of earlier versions did not ask, so their files have no value.
+    #[serde(default)]
+    has_scanned_ipv6: bool,
 }
 
 /// What Vicinity remembers about a device.
@@ -262,6 +266,7 @@ impl Inventory {
                 devices: Vec::new(),
                 events: Vec::new(),
                 scanned: Vec::new(),
+                has_scanned_ipv6: false,
             });
             self.networks.len() - 1
         });
@@ -306,10 +311,10 @@ impl NetworkRecord {
             IpAddr::V6(_) => None,
         });
         let is_scanned = |address| self.scanned.iter().any(|range| range.contains(address));
-        // Each scan asks all devices for their services. The answers and the
-        // address table contain the devices without an IPv4 address.
+        // The range does not matter for a device without an IPv4 address, because
+        // each scan asks all devices over IPv6.
         let has_ipv4 = addresses.clone().next().is_some();
-        addresses.any(is_scanned) || (!has_ipv4 && !self.scanned.is_empty())
+        addresses.any(is_scanned) || (!has_ipv4 && self.has_scanned_ipv6)
     }
 
     fn add_range(&mut self, range: ScanRange) {
@@ -375,6 +380,7 @@ impl NetworkRecord {
         }
         if let Coverage::Complete(range) | Coverage::Part(range) = coverage {
             self.add_range(range);
+            self.has_scanned_ipv6 = true;
             for record in &mut self.devices {
                 // The latest answer of a device stays valid for some minutes.
                 if record.reaction != Reaction::Answered && !seen.contains(&record.key) {
@@ -697,6 +703,29 @@ mod tests {
         }
         scans.scan(&table, complete());
         assert_eq!(scans.network().devices[0].last_seen, time(4));
+    }
+
+    #[test]
+    fn the_first_scan_after_an_update_finds_known_ipv6_devices() {
+        let device = |last: u8| {
+            let mut collector = DeviceCollector::default();
+            let address = IpAddr::from([0xfe80, 0, 0, 0, 0, 0, 0, last.into()]);
+            let mac = mac(last);
+            collector.observe(Observation::Neighbor(Neighbor { address, mac }));
+            collector.devices()
+        };
+        let mut scans = Scans::new();
+        scans.scan(&[], complete());
+        // An earlier version wrote the file, and did not ask over IPv6.
+        let mut json = serde_json::to_value(&scans.inventory).unwrap();
+        let network = json["networks"][0].as_object_mut().unwrap();
+        assert!(network.remove("has_scanned_ipv6").is_some());
+        scans.inventory = serde_json::from_value(json).unwrap();
+
+        assert_eq!(scans.scan(&device(1), Coverage::Canceled), []);
+        assert_eq!(scans.scan(&device(2), complete()), []);
+        assert_eq!(scans.network().unknown_devices().count(), 0);
+        assert_eq!(scans.scan(&device(3), complete()), [Change::Appeared]);
     }
 
     #[test]
