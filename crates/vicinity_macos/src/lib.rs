@@ -17,7 +17,8 @@
 //! 8. [`interfaces()`] reads all network interfaces with their counters.
 //!
 //! [`show_earlier_instance`], [`WindowFrame`], [`read_text`], and [`write_text`]
-//! serve the window of the app.
+//! serve the window of the app. [`raise_file_limit`] prepares the process for many
+//! connections.
 //!
 //! [`scan()`], [`check_ports`], [`identify_services`], and [`wifi::scan`] block for
 //! several seconds or minutes, so call them on another thread. Each error text is a complete explanation for
@@ -32,6 +33,7 @@ mod control;
 mod defaults;
 mod echo;
 mod error;
+mod file_limit;
 mod identify;
 mod instance;
 mod interfaces;
@@ -54,6 +56,7 @@ mod window_frame;
 pub use control::Control;
 pub use defaults::{read_text, write_text};
 pub use error::Error;
+pub use file_limit::raise_file_limit;
 pub use identify::identify_services;
 pub use instance::show_earlier_instance;
 pub use interfaces::interfaces;
