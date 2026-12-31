@@ -1080,10 +1080,10 @@ mod tests {
         },
     };
 
-    use vicinity_core::network::{Ipv4Network, Ipv6Network};
+    use vicinity_core::network::Ipv4Network;
 
     use super::{ws_discovery::tests::probe_matches, *};
-    use crate::testing::loopback;
+    use crate::testing::{ipv6_loopback, loopback};
 
     /// A network in which some addresses answer. No message leaves the test.
     struct FakeNetwork {
@@ -1308,14 +1308,6 @@ mod tests {
         assert!(matches!(result, Err(Error::Io(_))));
         network.error = Some(libc::EHOSTDOWN);
         assert!(sweep(&network, 6, &Control::default()).is_ok());
-    }
-
-    /// Returns the loopback interface with `address` as the address of this Mac.
-    fn ipv6_loopback(address: &str) -> Interface {
-        Interface {
-            ipv6: vec![Ipv6Network::new(address.parse().unwrap(), 64).unwrap()],
-            ..loopback()
-        }
     }
 
     fn find_over_ipv6(

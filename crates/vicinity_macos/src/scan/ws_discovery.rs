@@ -254,14 +254,14 @@ pub(super) mod tests {
 
     use vicinity_core::{
         MacAddress,
-        network::{Interface, Ipv6Network, ScanRange},
+        network::{Interface, ScanRange},
     };
 
     use super::*;
     use crate::{
         Control,
         scan::{Endpoints, MESSAGES_PER_SECOND, Pacer},
-        testing::loopback,
+        testing::{ipv6_loopback, loopback},
     };
 
     const ENDPOINT: &str = "urn:uuid:37f86d35-e6ac-4241-964f-1d9ae46fb366";
@@ -423,14 +423,8 @@ pub(super) mod tests {
         ask(&loopback(), 1, endpoints, &Control::default(), &[])
     }
 
-    /// Returns the loopback interface with an IPv6 address. This Mac has another
-    /// address here, so `::1` counts as another device.
-    fn ipv6_loopback() -> Interface {
-        Interface {
-            ipv6: vec![Ipv6Network::new("::9".parse().unwrap(), 64).unwrap()],
-            ..loopback()
-        }
-    }
+    /// The address of this Mac in the tests. `::1` counts as another device.
+    const THIS_MAC: &str = "::9";
 
     fn found(address: IpAddr, description: DeviceDescription) -> Observation {
         Observation::WsDiscovery {
@@ -590,10 +584,10 @@ pub(super) mod tests {
             Observation::Neighbor(neighbor),
             found(neighbor.address, printer()),
         ];
-        assert_eq!(run(&ipv6_loopback(), &[neighbor]), expected);
+        assert_eq!(run(&ipv6_loopback(THIS_MAC), &[neighbor]), expected);
         assert_eq!(requests.load(Ordering::Relaxed), 1);
         // The device could be a known device with another address.
-        assert_eq!(run(&ipv6_loopback(), &[]), []);
+        assert_eq!(run(&ipv6_loopback(THIS_MAC), &[]), []);
         // The scan sends nothing over IPv6 if the network has no IPv6.
         assert_eq!(run(&loopback(), &[neighbor]), []);
         assert_eq!(requests.load(Ordering::Relaxed), 2);
@@ -611,7 +605,13 @@ pub(super) mod tests {
             ws_discovery_ipv6: respond("[::1]:0", answer).0,
             ..silence()
         };
-        let observations = ask(&ipv6_loopback(), 1, endpoints, &Control::default(), &[]);
+        let observations = ask(
+            &ipv6_loopback(THIS_MAC),
+            1,
+            endpoints,
+            &Control::default(),
+            &[],
+        );
         let expected = found(Ipv4Addr::LOCALHOST.into(), printer());
         assert_eq!(observations, [expected]);
         assert_eq!(ipv4_requests.load(Ordering::Relaxed), 1);

@@ -2,7 +2,7 @@
 
 use std::net::Ipv4Addr;
 
-use vicinity_core::network::{Interface, InterfaceKind, Ipv4Network};
+use vicinity_core::network::{Interface, InterfaceKind, Ipv4Network, Ipv6Network};
 
 /// The number of the loopback interface on every Mac.
 const LOOPBACK_INDEX: u32 = 1;
@@ -21,6 +21,14 @@ pub(crate) fn loopback() -> Interface {
         router: None,
         ipv6_router: None,
         dns_servers: Vec::new(),
+    }
+}
+
+/// Returns the loopback interface with the IPv6 address `address`.
+pub(crate) fn ipv6_loopback(address: &str) -> Interface {
+    Interface {
+        ipv6: vec![Ipv6Network::new(address.parse().unwrap(), 64).unwrap()],
+        ..loopback()
     }
 }
 
