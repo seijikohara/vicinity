@@ -288,9 +288,16 @@ A small device can stop to answer if the device receives many connections at onc
 | --- | --- |
 | Start | At most 12 connections at once, and up to 1 second for an answer |
 | The device answers without delay. | Vicinity increases the number of connections step by step, up to 64. |
-| An answer is absent, although the device answered at least half of the latest ports. | Vicinity halves the number of connections, down to 2, and tries the port once more. |
+| An answer is absent, although the device answered at least half of the latest ports. | Vicinity tries the port once more. After the first 16 answers, Vicinity also halves the number of connections, down to 2. |
+| A firewall ignores the ports: 16 answers in a row are absent, and the device answered less than half of the latest ports. | Vicinity returns to 12 connections at once. |
 | Vicinity knows the response time of the device. | The time for an answer is four times the response time, from 150 milliseconds to 1 second. |
 | None of the first 200 ports answers. | Vicinity stops. To check the other ports, click **Continue anyway**. |
+| The device answered, and then 12 connections in a row do not reach the device. | Vicinity ends the check and keeps the open ports in the list. The number of checked ports does not contain the ports that Vicinity did not reach. |
+
+A firewall prolongs the check of **All ports**:
+
+- **No answer at all:** After **Continue anyway**, the check needs about 90 minutes. Vicinity waits for 1 second at each port, with 12 connections at once.
+- **At least one answer:** The check needs about 14 minutes if the device answers within 35 milliseconds. Vicinity then waits for only 150 milliseconds at each port.
 
 ### Identify the services
 
@@ -306,7 +313,7 @@ A small device can stop to answer if the device receives many connections at onc
 | --- | --- |
 | SSH, FTP, mail, MySQL, MariaDB, VNC, or Telnet | The product and the version, such as `OpenSSH 9.7`, or the text of the service |
 | Web server | The product, the version, and the title of the page |
-| Encrypted service | The name in the certificate, the issuer, and the end of the validity |
+| Encrypted service | The name in the certificate, the issuer, and the end of the validity. For a certificate without an end, Vicinity shows **does not expire**. |
 
 - **Origin of the texts:** The device writes the texts itself, and Vicinity does not verify the texts or the certificate.
 - **No judgment:** Vicinity does not search for vulnerabilities, old versions, or weak settings.
@@ -547,10 +554,11 @@ A scan contacts only the addresses of your own network:
 
 - **Content:** Vicinity sends no data over the connections and does not try passwords.
 - **Second try:** If a port does not answer, but the device answered at least half of the latest ports, Vicinity connects to the port once more.
+- **More than 200 open ports:** Vicinity ends each further connection with a reset. After a normal end, macOS reserves a port of your Mac for 30 seconds, and other apps could find no free port.
 - **Comparison of the device:** Your router can give the address of a device to another device. Vicinity therefore first compares the hardware address (MAC) in the address table of macOS.
 - **Missing entry:** If the table does not contain the device, Vicinity sends one echo request to the address.
 - **Another device:** Vicinity opens no connection if another device uses the address.
-- **Long check:** Vicinity compares the hardware address and the network again every minute.
+- **Long check:** Vicinity compares the hardware address and the network again every minute, and after your Mac slept for a minute or longer.
 
 **Wake** sends three messages to all devices on your network. Only the selected device reacts to the messages.
 
@@ -616,7 +624,8 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 | **The connection of this Mac changed** | Vicinity sent nothing, because the list showed another network. Look at the current list, and try again. |
 | **Another device uses the address of this device now** | Scan the network again, and select the device in the updated list. |
 | **The device does not answer** | Make sure that the device is on, and scan the network again. |
-| **The device does not answer. Vicinity stopped after 200 of … ports.** | Make sure that the device is on. If a firewall protects the device, click **Continue anyway**. |
+| **The device does not answer. Vicinity stopped after 200 of … ports.** | Make sure that the device is on. If a firewall protects the device, click **Continue anyway**. For **All ports**, the check then needs about 90 minutes. |
+| **The device stopped answering during the check** | Make sure that the device is on, and check the ports again. The list contains only the open ports until the interruption. |
 | **… is not a port** or **… ends before it starts** | Correct the entry in **Own ports**. Enter numbers from 1 to 65535, or ranges such as `8000-8100`. |
 | **The service told nothing about itself** | The service uses a protocol that Vicinity does not know. The name of the port shows the usual service. |
 | **Vicinity cannot wake …** | Read the reason below the message. Scan the network, and try again. |
