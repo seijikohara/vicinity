@@ -128,8 +128,9 @@ flowchart TD
 
 ## Sign the app with your own certificate
 
-By default, `script/bundle` creates an ad hoc signature.
-macOS cannot recognize two builds with an ad hoc signature as the same app, so each build can need the permissions again.
+By default, `script/bundle` creates an ad hoc signature, so macOS cannot recognize two builds as the same app.
+Each build can need the permissions again.
+
 A certificate from your own keychain gives your builds the same identity on your own Mac:
 
 1. Open **Keychain Access**, and select **Keychain Access** > **Certificate Assistant** > **Create a Certificate**.
