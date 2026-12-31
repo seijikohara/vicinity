@@ -1,6 +1,6 @@
 //! Recognizes a service from the first bytes that a device sends.
 //!
-//! The device chooses all texts, so [`clean`] shortens each one and removes the
+//! The device chooses all texts, so the module shortens each one and removes the
 //! characters that change the display of other texts.
 
 use encoding_rs::{Encoding, UTF_8};
@@ -10,6 +10,7 @@ use x509_parser::prelude::{FromDer as _, GeneralName, X509Certificate, X509Name}
 use crate::{
     ports::{OpenWith, Port},
     protocol::http::{Response, parse_response},
+    text,
 };
 
 /// The most characters of a text from a device.
@@ -186,40 +187,9 @@ pub fn read_greeting(port: u16, bytes: &[u8]) -> Identification {
     }
 }
 
-/// Shortens a text of a device, and removes characters without a visible form.
-/// Returns `None` if the bytes were no text.
-pub fn clean(text: &str) -> Option<String> {
-    let is_harmful = |character: char| {
-        matches!(character,
-            // These characters reverse the order of the texts around them.
-            '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}' | '\u{feff}')
-    };
-    let text: String = text
-        .chars()
-        .filter(|character| !is_harmful(*character))
-        // A control character, such as a line break, separates two words.
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    let words: Vec<_> = text.split_whitespace().collect();
-    let text = words.join(" ");
-    let count = text.chars().count();
-    let invalid = text.matches(char::REPLACEMENT_CHARACTER).count();
-    if count == 0 || invalid * 4 > count {
-        return None;
-    }
-    Some(if count > LONGEST_TEXT {
-        let start: String = text.chars().take(LONGEST_TEXT - 1).collect();
-        start + "…"
-    } else {
-        text
-    })
+/// Prepares a text of a device for the window.
+fn clean(text: &str) -> Option<String> {
+    text::clean(text, LONGEST_TEXT)
 }
 
 /// Reads "SSH-2.0-OpenSSH_9.7p1 Debian-7". Other lines can come first.
@@ -637,18 +607,6 @@ mod tests {
                 let _ = Certificate::read(&vec![byte; length]);
             }
         }
-    }
-
-    #[test]
-    fn cleans_the_texts_of_a_device() {
-        assert_eq!(
-            clean("a\u{1b}[31m\u{202e}b\0\r\n c").as_deref(),
-            Some("a [31mb c")
-        );
-        assert_eq!(clean(" \u{200b}\n"), None);
-        let long = clean(&"é".repeat(500)).unwrap();
-        assert_eq!(long.chars().count(), 200);
-        assert!(long.ends_with('…'));
     }
 
     #[test]

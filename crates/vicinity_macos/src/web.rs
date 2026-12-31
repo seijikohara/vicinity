@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, Read as _, Write as _},
-    net::{SocketAddr, TcpStream, ToSocketAddrs as _},
+    net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs as _},
     time::{Duration, Instant},
 };
 
@@ -11,9 +11,15 @@ use vicinity_core::{
     protocol::http::{self, PORTAL_HOST, PORTAL_PATH, Response, parse_response},
 };
 
-/// The largest page. A device can send data without an end.
-const LARGEST_PAGE: usize = 256 * 1024;
+/// The largest answer in bytes. A device can send data without an end.
+pub(crate) const LARGEST_PAGE: usize = 256 * 1024;
 const PORTAL_PORT: u16 = 80;
+
+/// Returns the address of a device for the header `Host`. The number of the
+/// interface in a link-local address is not valid in a request.
+pub(crate) fn host(address: IpAddr, port: u16) -> String {
+    SocketAddr::new(address, port).to_string()
+}
 
 /// Requests a page. The function ends after `timeout` in any case.
 pub(crate) fn fetch(
@@ -36,9 +42,7 @@ pub(crate) fn post(
     largest: usize,
     timeout: Duration,
 ) -> io::Result<Response> {
-    // The number of the interface in a link-local address is not valid in a
-    // request.
-    let host = SocketAddr::new(server.ip(), server.port()).to_string();
+    let host = host(server.ip(), server.port());
     let request = http::post_request(&host, path, content_type, content);
     exchange(server, &request, largest, timeout)
 }

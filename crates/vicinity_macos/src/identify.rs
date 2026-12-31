@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, Read, Write},
-    net::{IpAddr, SocketAddr, TcpStream},
+    net::{IpAddr, TcpStream},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
@@ -32,13 +32,12 @@ use vicinity_core::{
 use crate::{
     Control, Error,
     ports::{COMPARISON_INTERVAL, SelectedDevice, open_socket},
+    web::{LARGEST_PAGE, host},
 };
 
 /// The number of ports at once. An encrypted connection costs a small device much
 /// computing time.
 const CONNECTIONS: usize = 4;
-/// The most bytes from one connection. A device can send data without an end.
-const LONGEST_ANSWER: usize = 256 * 1024;
 /// The time for a device to accept a connection to an open port.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(1);
 /// The longest time until an operation notices a cancellation.
@@ -273,11 +272,6 @@ impl From<Failure> for Identification {
     }
 }
 
-/// Returns the address for the header `Host`.
-fn host(address: IpAddr, port: u16) -> String {
-    SocketAddr::new(address, port).to_string()
-}
-
 /// Sends a request, and returns the answer as far as it arrives.
 fn ask(stream: &mut (impl Read + Write), request: &[u8]) -> Vec<u8> {
     let sent = stream.write_all(request).and_then(|()| stream.flush());
@@ -340,7 +334,7 @@ impl<'a> Connection<'a> {
 impl Read for Connection<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         // An empty buffer returns the same result as the end of the connection.
-        let most = LONGEST_ANSWER.saturating_sub(self.received);
+        let most = LARGEST_PAGE.saturating_sub(self.received);
         let most = buffer.len().min(most);
         loop {
             let rest = self.deadline.saturating_duration_since(Instant::now());
@@ -630,7 +624,7 @@ mod tests {
         let control = Control::default();
         let device = this_mac(Ipv4Addr::LOCALHOST.into());
         let mut connection = Connection::open(&device, port, deadline, &control).unwrap();
-        assert_eq!(receive(&mut connection, |_| false).len(), LONGEST_ANSWER);
+        assert_eq!(receive(&mut connection, |_| false).len(), LARGEST_PAGE);
     }
 
     #[test]

@@ -45,6 +45,7 @@ pub mod protocol;
 pub mod route;
 pub mod speed;
 pub mod statistics;
+mod text;
 mod vendor;
 pub mod wifi;
 

@@ -10,7 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use roxmltree::{Document, Node, ParsingOptions};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, protocol::ssdp::Location};
+use crate::{Error, protocol::ssdp::Location, text};
 
 /// The IPv4 address that all devices listen to.
 pub const GROUP: IpAddr = IpAddr::V4(Ipv4Addr::new(239, 255, 255, 250));
@@ -275,10 +275,7 @@ fn types_of(node: Node<'_, '_>) -> Vec<DeviceType> {
 
 /// Prepares a text of another device for the window.
 fn clean(text: &str) -> Option<String> {
-    let words = text.split(|character: char| character.is_whitespace() || character.is_control());
-    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
-    let text: String = words.join(" ").chars().take(LONGEST_TEXT).collect();
-    (!text.is_empty()).then_some(text)
+    text::clean(text, LONGEST_TEXT)
 }
 
 #[cfg(test)]
@@ -521,8 +518,15 @@ mod tests {
         );
         let name = parse_description(&metadata(&device, "", "")).unwrap().name;
         let name = name.unwrap();
-        assert!(name.starts_with("a b é"));
+        assert!(name.starts_with("a b é") && name.ends_with('…'));
         assert_eq!(name.chars().count(), LONGEST_TEXT);
+    }
+
+    #[test]
+    fn removes_characters_that_reverse_other_texts() {
+        let device = "<wsdp:FriendlyName>Office &#x202e;printer</wsdp:FriendlyName>";
+        let name = parse_description(&metadata(device, "", "")).unwrap().name;
+        assert_eq!(name.as_deref(), Some("Office printer"));
     }
 
     #[test]
