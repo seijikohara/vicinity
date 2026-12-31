@@ -6,6 +6,7 @@ The guide is for people who installed Vicinity. For the installation, read the [
 - [Find the cause of a bad connection](#find-the-cause-of-a-bad-connection)
 - [Find the devices on your network](#find-the-devices-on-your-network)
 - [Choose a Wi-Fi channel](#choose-a-wi-fi-channel)
+- [See the interfaces of your Mac](#see-the-interfaces-of-your-mac)
 - [Change the settings](#change-the-settings)
 - [Change the permissions](#change-the-permissions)
 - [What Vicinity sends](#what-vicinity-sends)
@@ -15,13 +16,14 @@ The guide is for people who installed Vicinity. For the installation, read the [
 
 ## Open the pages
 
-The sidebar shows three pages:
+The sidebar shows four pages:
 
 | Page | Goal | Shortcut |
 | --- | --- | --- |
 | **Diagnosis** | [Find the cause of a bad connection](#find-the-cause-of-a-bad-connection), and measure the speed | <kbd>⌘1</kbd> |
 | **Devices** | [Find the devices on your network](#find-the-devices-on-your-network) | <kbd>⌘2</kbd> |
 | **Wi-Fi** | [Choose a Wi-Fi channel](#choose-a-wi-fi-channel) | <kbd>⌘3</kbd> |
+| **Interfaces** | [See the interfaces of your Mac](#see-the-interfaces-of-your-mac) | <kbd>⌘4</kbd> |
 
 - **Current network:** The bottom of the sidebar shows your network, the address of your Mac, and the state of a VPN.
 - **Open window:** Vicinity measures the connection only while its window is open. If you close the window, the app quits.
@@ -323,6 +325,74 @@ The chart explains the advice:
 > [!WARNING]
 > If your own network has no password or uses WEP or WPA, the page shows a warning. Select WPA2 or WPA3 in the settings of your router.
 
+## See the interfaces of your Mac
+
+The page **Interfaces** shows each network interface of your Mac: Wi-Fi, cables, VPNs, shared networks, and the loopback interface.
+Vicinity reads the values every 2 seconds while the page is visible, and sends nothing to the network.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/interfaces-dark.png">
+  <img src="images/interfaces-light.png" alt="The page Interfaces with four interfaces in use. The interface Wi-Fi (en0) has the label “Main connection” and shows its addresses, router, name servers, link speed, and transferred data.">
+</picture>
+
+| Goal | Action |
+| --- | --- |
+| Open or close an interface | Click its name. An interface that is not in use is closed at first. |
+| Copy one value | Click the value. The copy of an address does not contain the size of the network, such as `/24`. |
+| Copy all values of an interface as text | Click **Copy details**. |
+| Read the values immediately | Press <kbd>⌘R</kbd>. |
+
+> [!WARNING]
+> The text of **Copy details** contains your IP addresses and your hardware address (MAC). Remove the addresses before you publish the text.
+
+### Read the state of an interface
+
+The interface with the label **Main connection** carries your traffic to the Internet over IPv4.
+
+| State | Meaning |
+| --- | --- |
+| **Connected** | The interface has a link and an address. |
+| **No address** | The interface has no address that reaches other devices. macOS uses several interfaces with the state for its own services. |
+| **Not connected** | The interface is on, but has no link. For example, the cable is absent. |
+| **Off** | The interface is off. |
+
+### Read the values
+
+The page shows only the values that macOS knows for the interface:
+
+| Value | Meaning |
+| --- | --- |
+| **IPv4** and **IPv6** | The addresses with the size of the network and the kind of the address |
+| **Router** | The device that forwards your data to other networks |
+| **Name server** | The servers that find the addresses of websites. Your own entries in System Settings replace the servers of the network. |
+| **Search domain** | The domain that macOS adds to an incomplete host name |
+| **DHCP lease** | The end of the IPv4 address. macOS renews the lease before the end. |
+| **MAC** | The hardware address that the interface uses |
+| **Link speed** | The speed of the connection to the next device. The value of a Wi-Fi interface changes often. |
+| **MTU** | The largest packet |
+| **Received** and **Sent** | The data since the start of the interface, and the current speed |
+| **Errors** | The number of packets with an error since the start of the interface |
+
+| Kind of an address | Meaning |
+| --- | --- |
+| **Public** | The address is valid on the Internet. |
+| **Private** | The address is valid only in your network or in the network of your provider. |
+| **Temporary** | macOS replaces the IPv6 address regularly to prevent tracking. |
+| **Link-local** | The address reaches only devices on the same link. |
+| **Loopback** | The address reaches only your Mac. |
+
+- **First seconds:** The speed appears after the second reading.
+- **Restarted interface:** If an interface disappears or its counters start again, the speed is absent until the next reading.
+
+### Solve a problem of an interface
+
+A triangle marks an interface with a problem:
+
+| Message | Condition | Solution |
+| --- | --- | --- |
+| **The number of errors keeps rising** | Vicinity found new errors in at least three readings of the last minute. | Check the cable and the adapter, or move closer to the access point. |
+| **… has the same range …** | Two connected interfaces are in the same range of addresses. | Disconnect one of the two interfaces, or change the range of one network. |
+
 ## Change the settings
 
 Press <kbd>⌘,</kbd> to open the settings:
@@ -362,6 +432,7 @@ To change a permission later:
 ## What Vicinity sends
 
 Vicinity has no account, no telemetry, and no search for updates.
+The page **Interfaces** only reads values from macOS and sends nothing.
 
 ### During the measurements
 
@@ -479,6 +550,7 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 | --- | --- |
 | **This Mac has no Wi-Fi** | The page **Wi-Fi** needs a Wi-Fi interface. The other pages work with a cable. |
 | **Wi-Fi is off** | Turn on Wi-Fi in Control Center. |
+| **Vicinity cannot read the interfaces** | Read the reason below the message, and click **Try again**. |
 | **Vicinity cannot find Wi-Fi networks** or **The search for Wi-Fi networks failed** | Wait for a few seconds, and click **Scan again**. |
 | The names of the Wi-Fi networks are absent. | [Turn on the permission](#change-the-permissions) for the location. |
 | **… is not an IP address** | Correct the entry in **Servers on the Internet**. Enter addresses, not names. |
@@ -489,8 +561,8 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 
 | Action | Shortcut |
 | --- | --- |
-| Show **Diagnosis**, **Devices**, or **Wi-Fi** | <kbd>⌘1</kbd>, <kbd>⌘2</kbd>, <kbd>⌘3</kbd> |
-| Scan or measure again | <kbd>⌘R</kbd> |
+| Show **Diagnosis**, **Devices**, **Wi-Fi**, or **Interfaces** | <kbd>⌘1</kbd>, <kbd>⌘2</kbd>, <kbd>⌘3</kbd>, <kbd>⌘4</kbd> |
+| Scan, measure, or read the interfaces again | <kbd>⌘R</kbd> |
 | Stop a scan of the devices | <kbd>⌘.</kbd> |
 | Search on the pages **Devices** and **Wi-Fi** | <kbd>⌘F</kbd> |
 | Find a command | <kbd>⌘K</kbd> |

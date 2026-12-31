@@ -27,6 +27,7 @@ Vicinity is a network and Wi-Fi scanner for Macs with Apple silicon.
 - **Devices:** A scan finds the devices on your network with their names, manufacturers, models, and services. Vicinity estimates the kind of each device and shows the reasons.
 - **Unknown devices:** Vicinity remembers your devices and marks each device that appears for the first time. You can add names and notes.
 - **Wi-Fi channels:** A chart shows the networks nearby with the width of their channels. Vicinity recommends a channel and gives the reason.
+- **Interfaces:** A page shows each network interface of your Mac with its addresses, router, name servers, link speed, transferred data, and errors.
 - **Local records:** Vicinity contains no account and no telemetry. Your devices and measurements stay on your Mac, and [Privacy](#privacy) lists every connection.
 
 ## Install
@@ -134,6 +135,7 @@ The measurements start when you open the app.
 | Name a device | Click the device, and change the name in the details. |
 | See which services a device offers | Click the device, and click **Check ports**. |
 | Find a less busy Wi-Fi channel | Press <kbd>⌘3</kbd>, and read the advice below the chart. |
+| See the addresses and the traffic of your Mac | Press <kbd>⌘4</kbd>, and read the interface with the label **Main connection**. |
 | Find a command | Press <kbd>⌘K</kbd>. |
 
 > [!IMPORTANT]
@@ -142,6 +144,11 @@ The measurements start when you open the app.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/devices-dark.png">
   <img src="docs/images/devices-light.png" alt="The page Devices with 16 devices. Two devices have the label “New”, and one of them has the state “No answer”. The details show a speaker with its addresses, model, and services.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/interfaces-dark.png">
+  <img src="docs/images/interfaces-light.png" alt="The page Interfaces with four interfaces in use. The interface Wi-Fi (en0) has the label “Main connection” and shows its addresses, router, name servers, link speed, and transferred data.">
 </picture>
 
 The [user guide](docs/guide.md) explains all pages, the settings, and all keyboard shortcuts.
@@ -183,6 +190,12 @@ Vicinity sends no measurements, no names, and no records to anyone. The app cont
 - **Other Wi-Fi devices:** Vicinity shows access points, but not the devices that use other Wi-Fi networks.
 - **Channel rules:** The list of the permitted channels omits each channel with an uncertain rule. The list can therefore omit a channel that your country permits.
 - **Router:** Vicinity does not change your router. Change the channel in the settings of the router.
+
+### Interfaces
+
+- **Transferred data:** macOS starts the counters again when your Mac or the interface starts again. Vicinity does not store the values.
+- **Current speed:** The speed is the average between two readings, which are about 2 seconds apart.
+- **Link speed:** The value comes from macOS. An interface without a value from macOS, such as a VPN, shows no link speed.
 
 ### Speed and scope
 

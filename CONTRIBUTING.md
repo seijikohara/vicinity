@@ -75,6 +75,7 @@ flowchart TD
 | `crates/vicinity_core/src/route.rs` | Finds the first device of the provider |
 | `crates/vicinity_core/src/classification.rs` | Estimates the kind of a device, and lists the reasons |
 | `crates/vicinity_core/src/inventory.rs` | Merges a scan with the known devices, and finds new and absent devices |
+| `crates/vicinity_core/src/interfaces.rs` | Calculates the speed of each network interface, and explains its problems |
 | `crates/vicinity_core/src/conflict.rs` | Finds two devices with the same address |
 | `crates/vicinity_core/src/channel_analysis.rs` | Calculates the use of the Wi-Fi channels, and recommends one channel |
 | `crates/vicinity_core/src/channel.rs` | Lists the channels and the rules of the countries |
@@ -82,6 +83,7 @@ flowchart TD
 | `crates/vicinity_macos/src/monitor.rs` | Runs the measurements of the connection |
 | `crates/vicinity_macos/src/speed.rs` | Runs the speed test of macOS, and ends the test on demand |
 | `crates/vicinity_macos/src/scan.rs` | Runs a scan of the local network |
+| `crates/vicinity_macos/src/interfaces.rs` | Reads the network interfaces with their addresses and counters |
 | `crates/vicinity_macos/src/wifi.rs` | Reads the Wi-Fi connection and the networks nearby |
 | `crates/vicinity/src/engine.rs` | Separates the app from the network, so that the tests can replace the network |
 | `crates/vicinity/src/model` | Holds the state of the pages, and writes the records |
