@@ -59,8 +59,8 @@ pub struct Certificate {
     pub name: String,
     /// The name of the organization that signed the certificate.
     pub issuer: String,
-    /// The end of the validity.
-    pub valid_until: Timestamp,
+    /// The end of the validity. `None` for a certificate that never expires.
+    pub valid_until: Option<Timestamp>,
     /// Whether the owner and the issuer are the same.
     pub is_self_signed: bool,
 }
@@ -457,7 +457,9 @@ impl Certificate {
             issuer: common_name(certificate.issuer())
                 .or_else(|| clean(&certificate.issuer().to_string()))
                 .unwrap_or_else(|| "No name".to_owned()),
-            valid_until: Timestamp::from_second(until).ok()?,
+            // The end 99991231235959Z stands for no end, and is later than the
+            // latest timestamp.
+            valid_until: Timestamp::from_second(until).ok(),
             is_self_signed: certificate.subject().as_raw() == certificate.issuer().as_raw(),
         })
     }

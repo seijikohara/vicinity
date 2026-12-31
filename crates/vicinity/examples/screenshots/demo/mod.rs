@@ -418,7 +418,7 @@ fn service(port: u16) -> Identification {
             certificate: Some(Certificate {
                 name: "archive.example".into(),
                 issuer: "archive.example".into(),
-                valid_until: now() + SignedDuration::from_hours(24 * 300),
+                valid_until: Some(now() + SignedDuration::from_hours(24 * 300)),
                 is_self_signed: true,
             }),
             ..Identification::default()

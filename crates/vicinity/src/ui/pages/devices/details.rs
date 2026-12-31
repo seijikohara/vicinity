@@ -685,10 +685,13 @@ fn describe_service(service: &Identification) -> Vec<String> {
         } else {
             format!("issued by {}", certificate.issuer)
         };
+        let end = certificate.valid_until.map_or_else(
+            || "does not expire".to_owned(),
+            |end| format!("valid until {}", format::date(end)),
+        );
         lines.push(format!(
-            "Certificate: {}, {issuer}, valid until {}",
-            certificate.name,
-            format::date(certificate.valid_until)
+            "Certificate: {}, {issuer}, {end}",
+            certificate.name
         ));
     }
     lines.extend(service.note.map(|note| note.text().to_owned()));
@@ -842,7 +845,7 @@ mod tests {
         let certificate = |issuer: &str| Certificate {
             name: "archive".into(),
             issuer: issuer.into(),
-            valid_until: "2027-03-12T12:00:00Z".parse().unwrap(),
+            valid_until: Some("2027-03-12T12:00:00Z".parse().unwrap()),
             is_self_signed: issuer == "archive",
         };
         let web = |title: Option<&str>| WebPage {
@@ -870,6 +873,15 @@ mod tests {
             "Web server, status 401",
             "Certificate: archive, self-signed, valid until 12 March 2027",
         ];
+        assert_eq!(describe_service(&service), expected);
+        let service = Identification {
+            certificate: Some(Certificate {
+                valid_until: None,
+                ..certificate("archive")
+            }),
+            ..Identification::default()
+        };
+        let expected = ["Certificate: archive, self-signed, does not expire"];
         assert_eq!(describe_service(&service), expected);
         assert_eq!(describe_service(&Identification::default()).len(), 1);
     }

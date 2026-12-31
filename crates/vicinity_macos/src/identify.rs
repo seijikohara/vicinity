@@ -430,7 +430,7 @@ impl ServerCertVerifier for AnyCertificate {
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 
-    use rcgen::{CertificateParams, DnType, KeyPair};
+    use rcgen::{CertificateParams, DnType, KeyPair, date_time_ymd};
     use rustls::{ServerConfig, ServerConnection, pki_types::PrivatePkcs8KeyDer};
     use vicinity_core::network::Ipv6Network;
 
@@ -569,6 +569,34 @@ mod tests {
         assert_eq!(certificate.name, "Archive");
         assert_eq!(certificate.issuer, "Archive");
         assert!(certificate.is_self_signed);
+    }
+
+    #[test]
+    fn reads_a_certificate_with_dates_outside_the_usual_range() {
+        let read = |start, end| {
+            let mut parameters = CertificateParams::new(["archive.example".to_owned()]).unwrap();
+            parameters
+                .distinguished_name
+                .push(DnType::CommonName, "Archive");
+            parameters.not_before = start;
+            parameters.not_after = end;
+            let signing_key = KeyPair::generate().unwrap();
+            let certificate = parameters.self_signed(&signing_key).unwrap();
+            let certificate = Certificate::read(certificate.der()).unwrap();
+            assert_eq!(certificate.name, "Archive");
+            certificate.valid_until.map(|end| end.to_string())
+        };
+        let start = date_time_ymd(2020, 1, 1);
+        // The value for a certificate that never expires: 99991231235959Z.
+        let never = date_time_ymd(9999, 12, 31) + Duration::from_secs(24 * 60 * 60 - 1);
+        assert_eq!(read(start, never), None);
+        let last_day = date_time_ymd(9999, 12, 30);
+        let expected = Some("9999-12-30T00:00:00Z".to_owned());
+        assert_eq!(read(start, last_day), expected);
+        assert_eq!(read(date_time_ymd(1, 1, 1), last_day), expected);
+        let past = date_time_ymd(1, 1, 2);
+        let expected = Some("0001-01-02T00:00:00Z".to_owned());
+        assert_eq!(read(date_time_ymd(1, 1, 1), past), expected);
     }
 
     #[test]
