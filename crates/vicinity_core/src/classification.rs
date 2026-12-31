@@ -133,13 +133,22 @@ const SERVICES: [(&str, DeviceKind, u32); 22] = [
     ("_ssh._tcp", DeviceKind::Computer, WEAK),
 ];
 
+/// The services that Windows computers do not announce.
+const FILE_SERVER_SERVICES: [&str; 2] = ["_adisk._tcp", "_nfs._tcp"];
+
+/// The kind of a UPnP device that offers media files.
+const MEDIA_SERVER: &str = "MediaServer";
+
+/// The start of the manufacturer that the media library of Windows announces.
+const WINDOWS_MAKER: &str = "Microsoft";
+
 /// The kinds of UPnP devices.
 const UPNP_KINDS: [(&str, DeviceKind, u32); 7] = [
     ("InternetGatewayDevice", DeviceKind::Router, STRONG),
     ("WLANAccessPointDevice", DeviceKind::Router, STRONG),
     ("MediaRenderer", DeviceKind::Tv, LIKELY),
     ("ZonePlayer", DeviceKind::Speaker, CERTAIN),
-    ("MediaServer", DeviceKind::Nas, WEAK),
+    (MEDIA_SERVER, DeviceKind::Nas, WEAK),
     ("Printer", DeviceKind::Printer, STRONG),
     ("DigitalSecurityCamera", DeviceKind::Camera, STRONG),
 ];
@@ -271,8 +280,10 @@ pub fn classify(device: &Device) -> Classification {
     for kind in &device.ws_discovery_types {
         let (kind, weight, reason) = match kind {
             // File servers imitate a Windows computer to appear in its list of
-            // computers. The maker tells the difference.
-            DeviceType::Computer if is_made_by_file_server_vendor(device) => {
+            // computers. The maker and the other services tell the difference.
+            DeviceType::Computer
+                if is_made_by_file_server_vendor(device) || offers_files(device) =>
+            {
                 (DeviceKind::Nas, LIKELY, WINDOWS_REASON)
             }
             DeviceType::Computer => (DeviceKind::Computer, LIKELY, WINDOWS_REASON),
@@ -307,6 +318,19 @@ fn vendor_kinds(device: &Device) -> impl Iterator<Item = (&str, DeviceKind)> {
 
 fn is_made_by_file_server_vendor(device: &Device) -> bool {
     vendor_kinds(device).any(|(_, kind)| kind == DeviceKind::Nas)
+}
+
+/// Returns whether the device offers a service that is typical for a file server.
+fn offers_files(device: &Device) -> bool {
+    let is_media_server = device.upnp_kind.as_deref() == Some(MEDIA_SERVER);
+    // Windows itself is a media server if the user shares the media library.
+    let is_windows = device
+        .manufacturer
+        .as_ref()
+        .is_some_and(|maker| maker.starts_with(WINDOWS_MAKER));
+    let mut services = device.services.iter();
+    services.any(|service| FILE_SERVER_SERVICES.contains(&service.kind.as_str()))
+        || (is_media_server && !is_windows)
 }
 
 /// Returns whether `text` contains `word` between characters that are not
@@ -362,6 +386,7 @@ mod tests {
         device::{DeviceCollector, Neighbor, Observation, Service},
         protocol::{
             mdns::BonjourHost,
+            netbios::NodeStatus,
             ssdp::UpnpDescription,
             ws_discovery::{DeviceDescription, DeviceType},
         },
@@ -528,6 +553,58 @@ mod tests {
         ]);
         assert_eq!(result.kind, DeviceKind::Nas);
         assert_eq!(result.reasons.len(), 2);
+    }
+
+    fn media_server(manufacturer: Option<&str>) -> Observation {
+        Observation::Upnp {
+            address: ADDRESS,
+            description: UpnpDescription {
+                manufacturer: manufacturer.map(String::from),
+                kind: Some("MediaServer".into()),
+                ..UpnpDescription::default()
+            },
+        }
+    }
+
+    fn netbios() -> Observation {
+        Observation::NetBios {
+            address: ADDRESS,
+            status: NodeStatus {
+                name: "STORAGE".into(),
+                group: None,
+                mac: None,
+                is_file_server: true,
+            },
+        }
+    }
+
+    #[test]
+    fn recognizes_a_file_server_of_another_maker() {
+        let computer = ws_discovery(&[DeviceType::Computer]);
+        for server in [
+            host("storage", None, &["_smb._tcp", "_nfs._tcp"]),
+            host("storage", None, &["_smb._tcp", "_adisk._tcp"]),
+            media_server(Some("Example")),
+            media_server(None),
+        ] {
+            let result = classify_all([server.clone(), netbios(), computer.clone()]);
+            assert_eq!(result.kind, DeviceKind::Nas, "{server:?}");
+            assert!(result.reasons.iter().any(|reason| reason == WINDOWS_REASON));
+        }
+        // A shared folder alone does not make a file server.
+        let shared = host("studio", None, &["_smb._tcp"]);
+        let result = classify_all([shared, netbios(), computer]);
+        assert_eq!(result.kind, DeviceKind::Computer);
+    }
+
+    #[test]
+    fn recognizes_a_windows_computer_that_shares_its_media() {
+        let result = classify_all([
+            media_server(Some("Microsoft Corporation")),
+            netbios(),
+            ws_discovery(&[DeviceType::Computer]),
+        ]);
+        assert_eq!(result.kind, DeviceKind::Computer);
     }
 
     #[test]

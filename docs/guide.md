@@ -257,7 +257,8 @@ Click a device to see its details:
 | **History** | The first and the last scan with the device, and the last 20 changes |
 
 - **Estimated kind:** The reasons include the types that a device announces with WS-Discovery: Windows computer, printer, or scanner. A scanner gets the kind **Printer**.
-- **File servers:** A file server can announce itself as a Windows computer. If the manufacturer is Synology or QNAP, the announcement counts for the kind **File server**.
+- **File servers:** A file server can announce itself as a Windows computer. If the manufacturer is Synology or QNAP, the announcement counts for the kind **File server**. The same applies to a device that offers NFS, Time Machine, or a media server.
+- **Windows computers with shared media:** A computer that shares its media library with Windows keeps the kind **Computer**.
 - **Open ports:** For some open ports, Vicinity shows a button: **Open in Browser**, **Connect with SSH**, **Show Files in Finder**, or **Share Screen**.
 - **After a restart:** Vicinity does not store the model and the services. To see both after a restart, scan the network again.
 
