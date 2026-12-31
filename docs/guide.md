@@ -538,6 +538,7 @@ A scan contacts only the addresses of your own network:
 - **Order of the name servers:** A server that you entered in System Settings comes before the servers of the network.
 - **Several name servers:** Vicinity asks the next server only for the devices whose names the previous servers do not know. A scan asks at most 3 name servers.
 - **Descriptions:** Vicinity requests a description only from the address that answered. If the answer names another device, Vicinity does not contact the other device.
+- **VPN with the same addresses:** Vicinity requests the descriptions only through the interface of the scanned network. A device behind a VPN gets no request.
 
 ### Check ports and wake
 

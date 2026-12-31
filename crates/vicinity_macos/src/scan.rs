@@ -865,8 +865,15 @@ impl Scan<'_> {
             return None;
         }
         let host = location.server.to_string();
-        let page = web::fetch(location.server, &host, &location.path, DESCRIPTION_TIMEOUT).ok()?;
-        let description = ssdp::parse_description(&String::from_utf8_lossy(&page.body)).ok()?;
+        let page = web::fetch(
+            location.server,
+            Some(self.interface.index),
+            &host,
+            &location.path,
+            DESCRIPTION_TIMEOUT,
+        );
+        let description =
+            ssdp::parse_description(&String::from_utf8_lossy(&page.ok()?.body)).ok()?;
         Some(Observation::Upnp {
             address: location.server.ip(),
             description,
@@ -2024,6 +2031,37 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["First", "Second"]);
+    }
+
+    #[test]
+    fn reads_a_description_only_through_the_interface_of_the_scan() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let location = format!("http://{}/", server.local_addr().unwrap());
+        let location = Location::parse(&location).unwrap();
+        thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                _ = stream.read(&mut [0; 1024]).unwrap();
+                write!(stream, "HTTP/1.1 200 OK\r\n\r\n<root><device/></root>").unwrap();
+            }
+        });
+        let read = |index| {
+            let interface = Interface {
+                index,
+                ..loopback()
+            };
+            let scan = Scan {
+                interface: &interface,
+                range: interface.ipv4[0].default_range(),
+                control: &Control::default(),
+                endpoints: Endpoints::default(),
+                pacer: Pacer::new(MESSAGES_PER_SECOND),
+            };
+            scan.read_description(&location).is_some()
+        };
+        assert!(read(loopback().index));
+        // No interface has the number, so macOS sends nothing.
+        assert!(!read(u32::MAX));
     }
 
     #[test]

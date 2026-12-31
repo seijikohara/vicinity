@@ -225,6 +225,7 @@ impl Scan<'_> {
         }
         let page = web::post(
             location.server,
+            self.interface.index,
             &location.path,
             ws_discovery::CONTENT_TYPE,
             &ws_discovery::get(endpoint, &message_id()),
@@ -641,6 +642,34 @@ pub(super) mod tests {
 
         ask(&loopback(), 1, endpoints, &control, &[]);
         assert_eq!(questions.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn asks_for_a_description_only_through_the_interface_of_the_scan() {
+        let (server, requests) = describe("127.0.0.1:0", |_, stream| {
+            send_page(stream, &printer_metadata())
+        });
+        let location = Location::parse(&format!("http://{server}/")).unwrap();
+        let read = |index| {
+            let interface = Interface {
+                index,
+                ..loopback()
+            };
+            let scan = Scan {
+                interface: &interface,
+                range: interface.ipv4[0].default_range(),
+                control: &Control::default(),
+                endpoints: silence(),
+                pacer: Pacer::new(MESSAGES_PER_SECOND),
+            };
+            (
+                scan.read_ws_description(ENDPOINT, &location).is_some(),
+                requests.load(Ordering::Relaxed),
+            )
+        };
+        assert_eq!(read(loopback().index), (true, 1));
+        // No interface has the number, so macOS sends nothing.
+        assert_eq!(read(u32::MAX), (false, 1));
     }
 
     #[test]

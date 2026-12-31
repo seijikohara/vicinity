@@ -6,10 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use socket2::{Domain, Protocol, Socket, Type};
 use vicinity_core::{
     diagnosis::Portal,
     protocol::http::{self, PORTAL_HOST, PORTAL_PATH, Response, parse_response},
 };
+
+use crate::socket::bind_to_interface;
 
 /// The largest answer in bytes. A device can send data without an end.
 pub(crate) const LARGEST_PAGE: usize = 256 * 1024;
@@ -21,21 +24,25 @@ pub(crate) fn host(address: IpAddr, port: u16) -> String {
     SocketAddr::new(address, port).to_string()
 }
 
-/// Requests a page. The function ends after `timeout` in any case.
+/// Requests a page through `interface`, or through the route of macOS. The
+/// function ends after `timeout` in any case.
 pub(crate) fn fetch(
     server: SocketAddr,
+    interface: Option<u32>,
     host: &str,
     path: &str,
     timeout: Duration,
 ) -> io::Result<Response> {
-    exchange(server, &http::request(host, path), LARGEST_PAGE, timeout)
+    let request = http::request(host, path);
+    exchange(server, interface, &request, LARGEST_PAGE, timeout)
 }
 
-/// Sends `content` to a page of the device at `server`, and returns the answer.
-/// The function ends after `timeout` in any case, and reads about `largest`
+/// Sends `content` to a page of the device at `server` through the interface with
+/// the number `interface`, and returns the answer. The function ends after `timeout` in any case, and reads about `largest`
 /// bytes.
 pub(crate) fn post(
     server: SocketAddr,
+    interface: u32,
     path: &str,
     content_type: &str,
     content: &[u8],
@@ -44,18 +51,26 @@ pub(crate) fn post(
 ) -> io::Result<Response> {
     let host = host(server.ip(), server.port());
     let request = http::post_request(&host, path, content_type, content);
-    exchange(server, &request, largest, timeout)
+    exchange(server, Some(interface), &request, largest, timeout)
 }
 
 /// Sends a request, and reads the answer until the server closes the connection.
+///
+/// Without an interface, macOS selects the route. A VPN can use the same range
+/// as the local network, so another device could then answer.
 fn exchange(
     server: SocketAddr,
+    interface: Option<u32>,
     request: &[u8],
     largest: usize,
     timeout: Duration,
 ) -> io::Result<Response> {
     let deadline = Instant::now() + timeout;
-    let mut stream = TcpStream::connect_timeout(&server, timeout)?;
+    let domain = Domain::for_address(server);
+    let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
+    bind_to_interface(&socket, domain, interface)?;
+    socket.connect_timeout(&server.into(), timeout)?;
+    let mut stream = TcpStream::from(socket);
     stream.set_write_timeout(Some(timeout))?;
     stream.write_all(request)?;
     let mut page = Vec::new();
@@ -89,7 +104,7 @@ pub(crate) fn check_portal(timeout: Duration) -> Portal {
 }
 
 fn check_portal_at(server: SocketAddr, timeout: Duration) -> Portal {
-    match fetch(server, PORTAL_HOST, PORTAL_PATH, timeout) {
+    match fetch(server, None, PORTAL_HOST, PORTAL_PATH, timeout) {
         Ok(response) => http::portal(&response),
         Err(_) => Portal::Unreachable,
     }
@@ -100,6 +115,7 @@ mod tests {
     use std::{net::TcpListener, thread};
 
     use super::*;
+    use crate::testing::loopback;
 
     const TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -135,6 +151,18 @@ mod tests {
                 page: Some("http://192.0.2.1/".into())
             }
         );
+    }
+
+    #[test]
+    fn uses_only_the_selected_interface() {
+        let answer = "HTTP/1.1 200 OK\r\n\r\n<HTML>Success</HTML>";
+        let fetch = |interface: u32| {
+            let server = start_server(answer, true);
+            fetch(server, Some(interface), PORTAL_HOST, PORTAL_PATH, TIMEOUT)
+        };
+        assert!(fetch(loopback().index).is_ok());
+        // No interface has the number, so macOS sends nothing.
+        assert!(fetch(u32::MAX).is_err());
     }
 
     #[test]
