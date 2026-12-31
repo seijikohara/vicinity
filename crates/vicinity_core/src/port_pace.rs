@@ -4,7 +4,7 @@
 //! A small device, such as a lamp or an old router, has memory for few
 //! connections. Too many connections make the device stop to answer, also for its
 //! normal users. The pace therefore starts low, rises only as long as the device
-//! answers without delay, and drops at the first sign of a lost request.
+//! answers without delay, and drops if the device loses requests.
 
 use std::{
     collections::VecDeque,
@@ -43,6 +43,13 @@ const SHORT_ANSWER: Duration = Duration::from_millis(10);
 
 /// The number of results that show whether a device usually answers.
 const RECENT: u32 = u64::BITS;
+/// The number of answers before the first reduction. Answers arrive before the end
+/// of a timeout, so the first results of a device with a firewall and few open
+/// ports look like losses.
+const FEWEST_ANSWERS: u32 = 16;
+/// The number of ports without an answer, one after the other, that proves a
+/// firewall. The pace then returns to the first number of connections.
+const FIREWALL_PORTS: u32 = 16;
 
 /// The pace of one check.
 #[derive(Clone, Debug)]
@@ -54,6 +61,9 @@ pub struct PortPace {
     /// The latest results. A set bit stands for an answer.
     recent: u64,
     results: u32,
+    answers: u32,
+    /// The number of ports since the last answer that the device ignored.
+    ignored: u32,
     reduced_at: Option<Instant>,
 }
 
@@ -65,6 +75,8 @@ impl Default for PortPace {
             fastest: Duration::MAX,
             recent: 0,
             results: 0,
+            answers: 0,
+            ignored: 0,
             reduced_at: None,
         }
     }
@@ -93,6 +105,8 @@ impl PortPace {
     /// Notes that the device accepted or refused a connection after `time`.
     pub fn answered(&mut self, time: Duration) {
         self.note(true);
+        self.answers = self.answers.saturating_add(1);
+        self.ignored = 0;
         self.fastest = self.fastest.min(time);
         self.usual = Some(self.usual.map_or(time, |usual| {
             (usual - usual / SMOOTHING + time / SMOOTHING).max(time)
@@ -109,13 +123,23 @@ impl PortPace {
     /// the port again.
     ///
     /// A device with a firewall ignores most ports. Silence is then normal, and a
-    /// lower pace or a second request would only prolong the check.
+    /// lower pace or a second request would only prolong the check. The first
+    /// answers are too few for a judgment of the pace, so the check then only asks
+    /// again.
     pub fn silent(&mut self, started: Instant, now: Instant) -> bool {
         let is_loss = self.usually_answers();
         self.note(false);
         if !is_loss {
-            self.connections = self.connections.min(FIRST_CONNECTIONS);
+            self.ignored = self.ignored.saturating_add(1);
+            self.connections = if self.ignored >= FIREWALL_PORTS {
+                FIRST_CONNECTIONS
+            } else {
+                self.connections.min(FIRST_CONNECTIONS)
+            };
             return false;
+        }
+        if self.answers < FEWEST_ANSWERS {
+            return true;
         }
         // Connections from before the reduction say nothing about its effect.
         if self
@@ -235,6 +259,114 @@ mod tests {
         answer(&mut pace, 3, FAST);
         assert!(!pace.silent(now, now));
         assert!(pace.connections() >= 2);
+    }
+
+    #[test]
+    fn asks_again_but_keeps_the_pace_after_few_answers() {
+        let mut pace = PortPace::default();
+        let now = Instant::now();
+        answer(&mut pace, 15, FAST);
+        let connections = pace.connections();
+        assert!(pace.silent(now, now));
+        assert_eq!(pace.connections(), connections);
+        pace.answered(FAST);
+        assert!(pace.silent(now, now));
+        assert!(pace.connections() < connections);
+    }
+
+    /// The result of a check of a simulated device.
+    #[derive(Debug)]
+    struct Simulation {
+        time: Duration,
+        /// The ports without an answer.
+        silent: Vec<usize>,
+        pace: PortPace,
+    }
+
+    /// Checks all ports in the same way as `check_ports`, but without a wait.
+    ///
+    /// `device` gets the number of a port, and the number of the connections that
+    /// it handles at the same time. It returns the time of its answer.
+    fn check(device: impl Fn(usize, usize) -> Option<Duration>) -> Simulation {
+        const PORTS: usize = 65_535;
+        struct Attempt {
+            port: usize,
+            started: Instant,
+            ends: Instant,
+            has_answer: bool,
+            is_second: bool,
+        }
+        let start = Instant::now();
+        let mut now = start;
+        let mut pace = PortPace::default();
+        let (mut attempts, mut again) = (Vec::<Attempt>::new(), VecDeque::new());
+        let (mut next, mut silent) = (1, Vec::new());
+        loop {
+            while attempts.len() < pace.connections() {
+                let (port, timeout, is_second) = if let Some(port) = again.pop_front() {
+                    (port, LONGEST_TIMEOUT, true)
+                } else if next <= PORTS {
+                    next += 1;
+                    (next - 1, pace.timeout(), false)
+                } else {
+                    break;
+                };
+                let busy = attempts.iter().filter(|attempt| attempt.has_answer);
+                let answer = device(port, busy.count()).filter(|time| *time < timeout);
+                attempts.push(Attempt {
+                    port,
+                    started: now,
+                    ends: now + answer.unwrap_or(timeout),
+                    has_answer: answer.is_some(),
+                    is_second,
+                });
+            }
+            let Some(end) = attempts.iter().map(|attempt| attempt.ends).min() else {
+                break;
+            };
+            now = end;
+            for attempt in attempts.extract_if(.., |attempt| attempt.ends <= now) {
+                if attempt.has_answer {
+                    pace.answered(now - attempt.started);
+                } else if pace.silent(attempt.started, now) && !attempt.is_second {
+                    again.push_back(attempt.port);
+                } else {
+                    silent.push(attempt.port);
+                }
+            }
+        }
+        Simulation {
+            time: now - start,
+            silent,
+            pace,
+        }
+    }
+
+    const MINUTE: Duration = Duration::from_mins(1);
+
+    #[test]
+    fn a_firewall_behind_open_ports_does_not_slow_the_check() {
+        let result = check(|port, _| [3, 8].contains(&port).then_some(FAST));
+        assert_eq!(result.silent.len(), 65_533);
+        assert_eq!(result.pace.connections(), 12);
+        assert!(result.time < 15 * MINUTE, "{:?}", result.time);
+    }
+
+    #[test]
+    fn a_firewall_behind_closed_ports_does_not_slow_the_check() {
+        let result = check(|port, _| (port <= 100).then_some(FAST));
+        assert_eq!(result.silent.len(), 65_435);
+        assert_eq!(result.pace.connections(), 12);
+        assert!(result.time < 15 * MINUTE, "{:?}", result.time);
+    }
+
+    #[test]
+    fn a_device_that_loses_requests_gets_fewer_connections() {
+        const MOST: usize = 4;
+        let result = check(|_, busy| (busy < MOST).then_some(Duration::from_millis(20)));
+        assert!(result.pace.connections() < 12, "{:?}", result.pace);
+        // The second request can also be lost before the pace is low enough.
+        assert!(result.silent.len() < 12, "{:?}", result.silent);
     }
 
     #[test]
