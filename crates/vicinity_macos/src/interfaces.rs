@@ -25,8 +25,7 @@ use crate::{
     Error,
     configuration::{
         Content, Service, add_services, create_store, default_interface, dictionary, new_interface,
-        read_addresses, read_dns_servers, read_hardware, read_services, service_order, string,
-        strings,
+        read_addresses, read_hardware, read_services, service_order,
     },
 };
 
@@ -59,11 +58,7 @@ pub fn interfaces() -> Result<InterfaceReading, Error> {
 
 fn read_interfaces() -> Result<InterfaceReading, Error> {
     let store = create_store()?;
-    let mut services = read_services(&store);
-    let mut search_domains = Vec::with_capacity(services.len());
-    for service in &mut services {
-        search_domains.push(read_name_resolution(&store, service));
-    }
+    let services = read_services(&store);
     let hardware = read_hardware();
     let mut found: Vec<(Interface, bool, bool)> = Vec::new();
     for entry in read_addresses()? {
@@ -95,14 +90,14 @@ fn read_interfaces() -> Result<InterfaceReading, Error> {
         .zip(counters)
         .map(|((mut interface, is_on, is_running), counters)| {
             add_system_name(&mut interface);
-            add_services(&mut interface, &services);
+            add_services(&mut interface, &services, Service::used_name_servers);
             let own = |service: &&Service| service.interface == interface.name;
             let has_link = is_running && has_link(&store, &interface.name) != Some(false);
             let mut domains: Vec<String> = Vec::new();
-            let names = services.iter().zip(&search_domains);
-            for name in names
-                .filter(|(service, _)| own(service))
-                .flat_map(|(_, names)| names)
+            for name in services
+                .iter()
+                .filter(own)
+                .flat_map(Service::search_domains)
             {
                 if !domains.contains(name) {
                     domains.push(name.clone());
@@ -158,32 +153,6 @@ fn add_system_name(interface: &mut Interface) {
     if let Some((_, name)) = SYSTEM_NAMES.iter().find(|(prefix, _)| *prefix == base) {
         interface.display_name = (*name).to_owned();
     }
-}
-
-/// Replaces the name servers of the network with the servers that the user
-/// entered, and returns the search domains. macOS also prefers the entries of
-/// the user.
-fn read_name_resolution(store: &SCDynamicStore, service: &mut Service) -> Vec<String> {
-    let mut domains = Vec::new();
-    for source in ["State", "Setup"] {
-        let key = format!("{source}:/Network/Service/{}/DNS", service.id);
-        let Some(dns) = dictionary(store, &key) else {
-            continue;
-        };
-        let servers = read_dns_servers(&dns);
-        if !servers.is_empty() {
-            service.dns_servers = servers;
-        }
-        let mut names = strings(&dns, "SearchDomains");
-        if names.is_empty() {
-            // macOS searches in the domain of the network without a list.
-            names.extend(string(&dns, "DomainName"));
-        }
-        if !names.is_empty() {
-            domains = names;
-        }
-    }
-    domains
 }
 
 /// Returns whether a cable or a wireless network is connected. A tunnel has no

@@ -292,7 +292,10 @@ pub struct Interface {
     pub router: Option<Ipv4Addr>,
     /// The router for IPv6.
     pub ipv6_router: Option<Ipv6Addr>,
-    /// The DNS servers that the network announced.
+    /// The DNS servers of the interface. A [`NetworkConfiguration`] lists the
+    /// servers that the user entered, and then the servers that the network
+    /// announced. An [`InterfaceReading`](crate::interfaces::InterfaceReading)
+    /// lists only the servers that macOS uses.
     pub dns_servers: Vec<IpAddr>,
 }
 

@@ -27,11 +27,14 @@ const GLOBAL_DNS: &str = "State:/Network/Global/DNS";
 const SERVICE_ORDER: &str = "Setup:/Network/Global/IPv4";
 /// The keys that contain the addresses, the routers, and the DNS servers.
 const SERVICE_PATTERN: &str = "State:/Network/Service/[^/]+/(IPv4|IPv6|DNS)";
+/// The keys that contain the name servers of the user.
+const ENTERED_DNS_PATTERN: &str = "Setup:/Network/Service/[^/]+/DNS";
 /// The keys that change with the connection.
-const WATCHED_PATTERNS: [&str; 3] = [
+const WATCHED_PATTERNS: [&str; 4] = [
     "State:/Network/Global/(IPv4|IPv6|DNS)",
     "State:/Network/Interface/[^/]+/(IPv4|IPv6|Link)",
     SERVICE_PATTERN,
+    ENTERED_DNS_PATTERN,
 ];
 /// The names of the interfaces that tunnels use.
 const TUNNEL_PREFIXES: [&str; 6] = ["utun", "ipsec", "ppp", "tun", "tap", "wg"];
@@ -76,7 +79,7 @@ fn read_configuration() -> Result<NetworkConfiguration, Error> {
     }
     interfaces.retain(is_useful);
     for interface in &mut interfaces {
-        add_services(interface, &services);
+        add_services(interface, &services, Service::known_name_servers);
     }
     interfaces.sort_by_key(|interface| service_order(interface, &services));
     Ok(NetworkConfiguration {
@@ -89,7 +92,12 @@ fn read_configuration() -> Result<NetworkConfiguration, Error> {
 }
 
 /// Adds the routers and the name servers of the services on the interface.
-pub(crate) fn add_services(interface: &mut Interface, services: &[Service]) {
+/// `name_servers` selects the name servers of a service.
+pub(crate) fn add_services(
+    interface: &mut Interface,
+    services: &[Service],
+    name_servers: impl Fn(&Service) -> Vec<IpAddr>,
+) {
     for service in services
         .iter()
         .filter(|other| other.interface == interface.name)
@@ -100,9 +108,9 @@ pub(crate) fn add_services(interface: &mut Interface, services: &[Service]) {
             .filter(|router| !interface.is_own_address((*router).into()));
         interface.router = interface.router.or(router);
         interface.ipv6_router = interface.ipv6_router.or(service.ipv6_router);
-        for server in &service.dns_servers {
-            if !interface.dns_servers.contains(server) {
-                interface.dns_servers.push(*server);
+        for server in name_servers(service) {
+            if !interface.dns_servers.contains(&server) {
+                interface.dns_servers.push(server);
             }
         }
     }
@@ -146,10 +154,7 @@ pub(crate) fn dictionary(store: &SCDynamicStore, key: &str) -> Option<Dictionary
     Some(unsafe { CFRetained::cast_unchecked(dictionary) })
 }
 
-pub(crate) fn string(
-    dictionary: &CFDictionary<CFString, CFType>,
-    key: &'static str,
-) -> Option<String> {
+fn string(dictionary: &CFDictionary<CFString, CFType>, key: &'static str) -> Option<String> {
     let value = dictionary.get(&CFString::from_static_str(key))?;
     value
         .downcast::<CFString>()
@@ -157,10 +162,7 @@ pub(crate) fn string(
         .map(|text| text.to_string())
 }
 
-pub(crate) fn strings(
-    dictionary: &CFDictionary<CFString, CFType>,
-    key: &'static str,
-) -> Vec<String> {
+fn strings(dictionary: &CFDictionary<CFString, CFType>, key: &'static str) -> Vec<String> {
     let Some(array) = dictionary
         .get(&CFString::from_static_str(key))
         .and_then(|value| value.downcast::<CFArray>().ok())
@@ -176,7 +178,29 @@ pub(crate) fn strings(
         .collect()
 }
 
-/// The addresses that a network announced for an interface.
+/// The name servers and the search domains from one source.
+#[derive(Debug, Default)]
+struct NameResolution {
+    servers: Vec<IpAddr>,
+    domains: Vec<String>,
+}
+
+impl NameResolution {
+    fn read(dns: &CFDictionary<CFString, CFType>) -> Self {
+        let mut domains = strings(dns, "SearchDomains");
+        if domains.is_empty() {
+            // macOS searches in the domain of the network without a list.
+            domains.extend(string(dns, "DomainName"));
+        }
+        Self {
+            servers: read_dns_servers(dns),
+            domains,
+        }
+    }
+}
+
+/// The addresses that a network announced for an interface, and the entries of
+/// the user.
 #[derive(Debug, Default)]
 pub(crate) struct Service {
     /// The identifier of the service in the settings.
@@ -184,7 +208,37 @@ pub(crate) struct Service {
     pub(crate) interface: String,
     router: Option<Ipv4Addr>,
     ipv6_router: Option<Ipv6Addr>,
-    pub(crate) dns_servers: Vec<IpAddr>,
+    announced: NameResolution,
+    /// The entries of the user in the settings.
+    entered: NameResolution,
+}
+
+impl Service {
+    /// Returns the name servers that macOS uses. The entries of the user replace
+    /// the servers of the network.
+    pub(crate) fn used_name_servers(&self) -> Vec<IpAddr> {
+        let servers = if self.entered.servers.is_empty() {
+            &self.announced.servers
+        } else {
+            &self.entered.servers
+        };
+        servers.clone()
+    }
+
+    /// Returns the name servers of the user, and then the servers of the
+    /// network. Each of them can know the names of the devices.
+    fn known_name_servers(&self) -> Vec<IpAddr> {
+        [&*self.entered.servers, &*self.announced.servers].concat()
+    }
+
+    /// Returns the search domains that macOS uses.
+    pub(crate) fn search_domains(&self) -> &[String] {
+        if self.entered.domains.is_empty() {
+            &self.announced.domains
+        } else {
+            &self.entered.domains
+        }
+    }
 }
 
 /// Returns the active services in the order that the user chose.
@@ -217,7 +271,12 @@ pub(crate) fn read_services(store: &SCDynamicStore) -> Vec<Service> {
                     IpAddr::V4(_) => None,
                 });
             }
-            _ => service.dns_servers = read_dns_servers(&content),
+            _ => service.announced = NameResolution::read(&content),
+        }
+    }
+    for (id, service) in &mut services {
+        if let Some(dns) = dictionary(store, &format!("Setup:/Network/Service/{id}/DNS")) {
+            service.entered = NameResolution::read(&dns);
         }
     }
     let order = dictionary(store, SERVICE_ORDER)
@@ -234,7 +293,7 @@ pub(crate) fn read_services(store: &SCDynamicStore) -> Vec<Service> {
         .collect()
 }
 
-pub(crate) fn read_dns_servers(dns: &CFDictionary<CFString, CFType>) -> Vec<IpAddr> {
+fn read_dns_servers(dns: &CFDictionary<CFString, CFType>) -> Vec<IpAddr> {
     strings(dns, "ServerAddresses")
         .iter()
         .filter_map(|address| parse_address(address))
@@ -599,6 +658,86 @@ mod tests {
         assert_eq!(parse_address("fe80::1%en0"), "fe80::1".parse().ok());
         assert_eq!(parse_address("192.0.2.1"), "192.0.2.1".parse().ok());
         assert_eq!(parse_address("router"), None);
+    }
+
+    /// Returns a service whose user entered `entered`, and whose network
+    /// announced `announced`.
+    fn service(entered: &[&str], announced: &[&str]) -> Service {
+        let resolution = |servers: &[&str]| NameResolution {
+            servers: servers
+                .iter()
+                .map(|server| server.parse().unwrap())
+                .collect(),
+            domains: Vec::new(),
+        };
+        Service {
+            interface: "en0".into(),
+            entered: resolution(entered),
+            announced: resolution(announced),
+            ..Service::default()
+        }
+    }
+
+    #[test]
+    fn a_scan_knows_the_name_servers_of_the_user_and_of_the_network() {
+        let name_servers = |services: &[Service], of: fn(&Service) -> Vec<IpAddr>| {
+            let mut interface = new_interface("en0", None);
+            add_services(&mut interface, services, of);
+            let servers = interface.dns_servers.iter();
+            servers.map(ToString::to_string).collect::<Vec<_>>()
+        };
+        let user = ["192.0.2.53", "192.0.2.1"];
+        let both = [service(&user, &["192.0.2.1", "192.0.2.2"])];
+        // The servers of the user come first, and no server appears twice.
+        assert_eq!(
+            name_servers(&both, Service::known_name_servers),
+            ["192.0.2.53", "192.0.2.1", "192.0.2.2"]
+        );
+        assert_eq!(name_servers(&both, Service::used_name_servers), user);
+        let automatic = [service(&[], &["192.0.2.1"])];
+        for of in [Service::known_name_servers, Service::used_name_servers] {
+            assert_eq!(name_servers(&automatic, of), ["192.0.2.1"]);
+        }
+    }
+
+    #[test]
+    fn the_search_domains_of_the_user_replace_the_domains_of_the_network() {
+        let mut service = service(&[], &[]);
+        service.announced.domains = vec!["network.example".into()];
+        assert_eq!(service.search_domains(), ["network.example"]);
+        service.entered.domains = vec!["user.example".into()];
+        assert_eq!(service.search_domains(), ["user.example"]);
+    }
+
+    #[test]
+    fn reads_the_name_resolution_of_a_service() {
+        let read = |entries: &[(&'static str, &[&str])]| {
+            let keys: Vec<_> = entries
+                .iter()
+                .map(|(key, _)| CFString::from_static_str(key))
+                .collect();
+            let values: Vec<_> = entries
+                .iter()
+                .map(|(_, values)| {
+                    let values: Vec<_> = values
+                        .iter()
+                        .map(|value| CFString::from_str(value))
+                        .collect();
+                    CFArray::from_retained_objects(&values)
+                })
+                .collect();
+            let keys: Vec<&CFString> = keys.iter().map(|key| &**key).collect();
+            let values: Vec<&CFType> = values.iter().map(|value| value.as_ref()).collect();
+            NameResolution::read(&CFDictionary::from_slices(&keys, &values))
+        };
+        let both = read(&[
+            ("ServerAddresses", &["192.0.2.53", "fe80::1%en0", "invalid"]),
+            ("SearchDomains", &["home.example"]),
+        ]);
+        let servers: Vec<_> = both.servers.iter().map(ToString::to_string).collect();
+        assert_eq!(servers, ["192.0.2.53", "fe80::1"]);
+        assert_eq!(both.domains, ["home.example"]);
+        assert!(read(&[]).servers.is_empty());
     }
 
     #[test]
