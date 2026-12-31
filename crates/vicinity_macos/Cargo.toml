@@ -26,6 +26,7 @@ objc2-system-configuration.workspace = true
 raw-window-handle.workspace = true
 socket2.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 vicinity_core.workspace = true
 
 [dev-dependencies]

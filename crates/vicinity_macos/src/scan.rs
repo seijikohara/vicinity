@@ -7,7 +7,11 @@
 //! - An echo request to all devices over IPv6. It also finds the devices without
 //!   an IPv4 address.
 //! - Bonjour and UPnP, which also return names, models, and services.
+//! - WS-Discovery, which returns the names of Windows computers and the models of
+//!   printers and scanners.
 //! - NetBIOS and the name server of the network, which return names.
+
+mod ws_discovery;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -29,6 +33,7 @@ use vicinity_core::{
         mdns::{self, ServiceBrowser},
         netbios,
         ssdp::{self, Location},
+        ws_discovery as wsd,
     },
 };
 
@@ -122,9 +127,9 @@ pub struct ScanResult {
 /// Finds the devices in `range` at the normal pace.
 ///
 /// The scan sends at most 200 messages in a second. It contacts only the devices
-/// in `range`. It also sends the questions of Bonjour and UPnP and an echo request
-/// over IPv6 to all devices of the network. It also asks each device that answers
-/// over IPv6, and each device without an IPv4 address in the address table. It
+/// in `range`. It also sends the questions of Bonjour, UPnP, and WS-Discovery and an
+/// echo request over IPv6 to all devices of the network. It also asks each device that
+/// answers over IPv6, and each device without an IPv4 address in the address table. It
 /// asks the name server of the network for names. A scan of 254 addresses takes
 /// about 7 seconds, and a scan of 1,022 addresses takes about 15 seconds.
 ///
@@ -172,6 +177,9 @@ pub fn scan_at(
 struct Endpoints {
     bonjour: SocketAddr,
     upnp: SocketAddr,
+    ws_discovery: SocketAddr,
+    /// The scan adds the number of the interface.
+    ws_discovery_ipv6: SocketAddr,
     netbios_port: u16,
     dns_port: u16,
     /// Whether to also read the announcements that devices send to all others.
@@ -183,6 +191,8 @@ impl Default for Endpoints {
         Self {
             bonjour: mdns::GROUP,
             upnp: ssdp::GROUP,
+            ws_discovery: SocketAddr::new(wsd::GROUP, wsd::PORT),
+            ws_discovery_ipv6: SocketAddr::new(wsd::GROUP_IPV6, wsd::PORT),
             netbios_port: netbios::PORT,
             dns_port: lookup::PORT,
             reads_announcements: true,
@@ -362,6 +372,8 @@ impl Scan<'_> {
         thread::scope(|scope| {
             let bonjour = scope.spawn(|| self.ask_bonjour(reports));
             let upnp = scope.spawn(|| self.ask_upnp(reports));
+            let ws_discovery =
+                scope.spawn(|| self.ask_ws_discovery(reports, || neighbors(self.interface.index)));
             scope.spawn(|| self.ask_ipv6(reports));
             let echo = EchoSocket::open(self.range.first().into(), Some(self.interface.index))?;
             self.sweep(&echo, reports, known)?;
@@ -375,7 +387,7 @@ impl Scan<'_> {
                 self.ask_netbios(&addresses, reports);
             });
             report(reports, Report::Progress(NAMES_SHARE));
-            for method in [bonjour, upnp] {
+            for method in [bonjour, upnp, ws_discovery] {
                 match method.join() {
                     Ok(result) => result?,
                     Err(panic) => std::panic::resume_unwind(panic),
@@ -756,11 +768,15 @@ impl Scan<'_> {
     /// Opens a socket that sends to all devices of the interface in `group`.
     fn group_socket(&self, group: SocketAddr) -> io::Result<Socket> {
         let index = self.interface.index;
-        let socket = datagram_socket(Domain::IPV4, Protocol::UDP, Some(index))?;
-        if let Some(network) = self.interface.ipv4.first()
-            && group.ip().is_multicast()
-        {
-            socket.set_multicast_if_v4(&network.address)?;
+        let socket = datagram_socket(Domain::for_address(group), Protocol::UDP, Some(index))?;
+        match (group.ip(), self.interface.ipv4.first()) {
+            (IpAddr::V4(group), Some(network)) if group.is_multicast() => {
+                socket.set_multicast_if_v4(&network.address)?;
+            }
+            (IpAddr::V6(group), _) if group.is_multicast() => {
+                socket.set_multicast_if_v6(index)?;
+            }
+            _ => {}
         }
         Ok(socket)
     }
@@ -1066,7 +1082,7 @@ mod tests {
 
     use vicinity_core::network::{Ipv4Network, Ipv6Network};
 
-    use super::*;
+    use super::{ws_discovery::tests::probe_matches, *};
     use crate::testing::loopback;
 
     /// A network in which some addresses answer. No message leaves the test.
@@ -1629,10 +1645,16 @@ mod tests {
                 let record = encode_record(host, RecordKind::Ptr, &name);
                 Some(encode_answer([question[0], question[1]], &[record]))
             });
+            let ws_discovery = serve(|_| {
+                let types = "wsdp:Device pub:Computer";
+                Some(probe_matches(&[("urn:uuid:1", types, "")]))
+            });
             Self {
                 endpoints: Endpoints {
                     bonjour,
                     upnp,
+                    ws_discovery,
+                    ws_discovery_ipv6: ws_discovery,
                     netbios_port: netbios.port(),
                     dns_port: dns.port(),
                     reads_announcements: false,
@@ -1676,6 +1698,7 @@ mod tests {
         assert_eq!(found.host_name.as_deref(), Some("PRN1"));
         assert_eq!(found.services.len(), 1);
         assert_eq!(found.services[0].port, Some(80));
+        assert_eq!(found.ws_discovery_types, [wsd::DeviceType::Computer]);
         assert_eq!(result.coverage, Coverage::Part(range));
         assert!(
             reports
@@ -1792,10 +1815,11 @@ mod tests {
             // The device .1 answers all questions.
             scan.ask_netbios(&[Ipv4Addr::LOCALHOST.into()], &sender);
             scan.ask_upnp(&sender).unwrap();
+            scan.ask_ws_discovery(&sender, || Ok(Vec::new())).unwrap();
             drop(sender);
             receiver.into_iter().count()
         };
-        assert_eq!(reports(1), 2);
+        assert_eq!(reports(1), 3);
         assert_eq!(reports(2), 0);
     }
 

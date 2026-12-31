@@ -43,6 +43,18 @@ pub fn request(host: &str, path: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Builds a request that sends `content` to a page. The server closes the
+/// connection after its answer, as for [`request`].
+pub fn post_request(host: &str, path: &str, content_type: &str, content: &[u8]) -> Vec<u8> {
+    let headers = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Vicinity\r\n\
+         Accept: */*\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        content.len()
+    );
+    [headers.as_bytes(), content].concat()
+}
+
 /// Reads an answer. Returns `None` if the headers are incomplete.
 pub fn parse_response(bytes: &[u8]) -> Option<Response> {
     const END: &[u8] = b"\r\n\r\n";
@@ -157,6 +169,15 @@ mod tests {
         assert_eq!(parse_response(b"SSH-2.0-OpenSSH\r\n\r\n"), None);
         assert_eq!(parse_response(b"HTTP/1.1 200 OK\r\nServer: x"), None);
         assert_eq!(parse_response(b""), None);
+    }
+
+    #[test]
+    fn sends_content_with_its_length() {
+        let request = post_request("192.0.2.7:5357", "/a", "text/plain", b"hello");
+        let request = String::from_utf8(request).unwrap();
+        assert!(request.starts_with("POST /a HTTP/1.1\r\nHost: 192.0.2.7:5357\r\n"));
+        assert!(request.contains("Content-Type: text/plain\r\nContent-Length: 5\r\n"));
+        assert!(request.ends_with("Connection: close\r\n\r\nhello"));
     }
 
     #[test]
