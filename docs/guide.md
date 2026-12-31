@@ -388,7 +388,7 @@ The chart explains the advice:
 | Text | Meaning |
 | --- | --- |
 | **Hidden network** | The access point does not send its name. |
-| **Hidden by macOS** | Vicinity cannot use your location. To see the names, [change the permission](#change-the-permissions). |
+| **Hidden by macOS** | Vicinity cannot use your location. To see the names, [change the permission](#change-the-permissions). Without a BSSID, each search clears your selection. |
 
 > [!WARNING]
 > If your own network has no password or uses WEP or WPA, the page shows a warning. Select WPA2 or WPA3 in the settings of your router.
