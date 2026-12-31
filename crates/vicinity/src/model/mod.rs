@@ -10,9 +10,7 @@ mod storage;
 mod wifi;
 
 pub use connection::Connection;
-pub use devices::{
-    DeviceEntry, Devices, DevicesEvent, PortCheck, Presence, SHOWN_PORTS, Scan, csv,
-};
+pub use devices::{DeviceEntry, Devices, DevicesEvent, PortCheck, Presence, Scan, csv};
 pub use history::{History, Point, SPAN, Series};
 pub use interfaces::{Fact, Interfaces};
 pub use report::report;

@@ -27,14 +27,14 @@ use vicinity_core::{
     diagnosis::milliseconds,
     identification::Identification,
     inventory::{Change, DeviceRecord, Event},
-    ports::{Port, PortScope},
+    ports::{Port, PortScope, SHOWN_PORTS},
 };
 
 use super::{DETAILS_WIDTH, DevicesPage, list::kind_icon};
 use crate::{
     assets::IconName,
     format,
-    model::{PortCheck, Presence, SHOWN_PORTS},
+    model::{PortCheck, Presence},
     settings::Settings,
     theme::{BODY, CAPTION, tabular},
     ui::{
@@ -649,9 +649,10 @@ fn render_progress(check: &PortCheck, cx: &App) -> Div {
         .child(caption(text, cx).font_features(tabular()))
 }
 
-/// Describes the result of a check that ended without an error.
+/// Describes the result of a check. An error can end a check early, and the open
+/// ports until then stay in the list.
 fn result(check: &PortCheck) -> Option<String> {
-    if check.is_running() || check.error.is_some() {
+    if check.is_running() || (check.error.is_some() && check.open.is_empty()) {
         return None;
     }
     let done = format::digits(check.done);
@@ -825,8 +826,13 @@ mod tests {
         protocol::ws_discovery::DeviceDescription,
     };
 
+    use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+
     use super::*;
-    use crate::demo;
+    use crate::{
+        demo::{self, DemoEngine},
+        ui::{Page, testing::TestWindow},
+    };
 
     #[test]
     fn a_change_is_a_sentence() {
@@ -838,6 +844,30 @@ mod tests {
             describe(&change),
             "Changed its address from 192.168.4.2 to 192.168.4.9, 192.168.4.10"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_check_keeps_the_ports_of_a_device_that_left(cx: &mut TestAppContext) {
+        let engine = DemoEngine {
+            leaves: true,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Devices, engine);
+        test.update(cx, |window, cx| window.click(("device", 4_usize), cx));
+        test.update(cx, |window, cx| window.click("check-ports", cx));
+        cx.update(|cx| {
+            let page = test.shell.read(cx).devices_page().read(cx);
+            let model = page.model.read(cx);
+            let check = model.port_check(&page.selected.unwrap()).unwrap();
+            assert_eq!(check.open, [Port::of(22)]);
+            let expected = "1 of 40 checked ports accept connections.";
+            assert_eq!(result(check).as_deref(), Some(expected));
+            let error = check.error.as_deref().unwrap();
+            assert!(error.starts_with("The device stopped answering"), "{error}");
+        });
+        test.update(cx, |window, _| {
+            assert!(window.try_find(("port", 22_usize)).is_some());
+        });
     }
 
     #[test]

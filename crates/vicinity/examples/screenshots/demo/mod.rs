@@ -383,6 +383,8 @@ pub struct DemoEngine {
     pub fails: bool,
     /// Whether the devices answer no port at first.
     pub is_silent: bool,
+    /// Whether the devices leave the network during a check.
+    pub leaves: bool,
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The result of the speed test. `None` keeps the test running.
     pub speed: Option<Speed>,
@@ -459,6 +461,7 @@ impl Default for DemoEngine {
             radio: radio(),
             fails: false,
             is_silent: false,
+            leaves: false,
             calls: Arc::default(),
             speed: Some(speed()),
             visitors: Vec::new(),
@@ -580,6 +583,15 @@ impl Engine for DemoEngine {
         if self.is_silent && skipped == 0 {
             return Err(Error::NoAnswer(SILENT_PORTS));
         }
+        if self.leaves {
+            on_event(PortEvent::Open(Port::of(22)));
+            on_event(PortEvent::Checked {
+                done: 40,
+                total: ports.len(),
+                time_left: None,
+            });
+            return Err(Error::StoppedAnswering);
+        }
         // The last port has no usual purpose.
         let open: Vec<Port> = [22, 80, 445, 5000, 8099]
             .into_iter()
@@ -589,6 +601,11 @@ impl Engine for DemoEngine {
         for port in &open {
             on_event(PortEvent::Open(*port));
         }
+        on_event(PortEvent::Checked {
+            done: ports.len(),
+            total: ports.len(),
+            time_left: None,
+        });
         Ok(open)
     }
 

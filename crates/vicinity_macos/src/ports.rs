@@ -37,6 +37,10 @@ const LONGEST_WAIT: Duration = Duration::from_millis(100);
 /// The time between two reports of the progress. A check finishes thousands of
 /// ports in a second, and the window cannot draw each of them.
 const REPORT_INTERVAL: Duration = Duration::from_millis(100);
+/// The number of connections, one after the other, that cannot reach a device that
+/// answered before. macOS reports the errors at once after the device left the
+/// network, so the check would otherwise end early with a wrong result.
+const LOST_CONNECTIONS: usize = 12;
 
 /// The device that the user selected.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,7 +61,8 @@ pub enum PortEvent {
     Open(Port),
     /// The check of more ports ended.
     Checked {
-        /// The number of finished ports.
+        /// The number of finished ports, without the ports that no connection
+        /// reached.
         done: usize,
         /// The number of all ports.
         total: usize,
@@ -129,7 +134,8 @@ impl SelectedDevice {
 /// then omits the first ports, and also asks a silent device for all others.
 ///
 /// The function compares the hardware address of the device before the first
-/// connection, and every minute.
+/// connection, and every minute. If the device leaves the network during the check,
+/// the check ends with [`Error::StoppedAnswering`].
 ///
 /// # Errors
 ///
@@ -163,6 +169,9 @@ struct Check<'a> {
     done: usize,
     skipped: usize,
     has_answer: bool,
+    /// The number of connections since the last result that did not reach the
+    /// device, although it answered before.
+    lost: usize,
     /// The ports whose request is probably lost.
     again: VecDeque<u16>,
     attempts: Vec<Attempt>,
@@ -171,8 +180,12 @@ struct Check<'a> {
     reported_at: Option<Instant>,
     open: Vec<Port>,
     longest_timeout: Duration,
+    connect: Connect,
     on_event: &'a mut dyn FnMut(PortEvent),
 }
+
+/// Starts a connection. Only a test uses another function than [`Socket::connect`].
+type Connect = fn(&Socket, &SockAddr) -> io::Result<()>;
 
 /// A connection that waits for the answer of the device.
 struct Attempt {
@@ -193,6 +206,7 @@ impl<'a> Check<'a> {
             done: skipped,
             skipped,
             has_answer: false,
+            lost: 0,
             again: VecDeque::new(),
             attempts: Vec::new(),
             pace: PortPace::default(),
@@ -200,6 +214,7 @@ impl<'a> Check<'a> {
             reported_at: None,
             open: Vec::new(),
             longest_timeout: LONGEST_TIMEOUT,
+            connect: Socket::connect,
             on_event,
         }
     }
@@ -217,6 +232,16 @@ impl<'a> Check<'a> {
             if control.is_canceled() {
                 return Err(Error::Canceled);
             }
+            let is_lost = self.lost >= LOST_CONNECTIONS;
+            // An answer that is on its way proves that the device is still there.
+            if is_lost && self.attempts.is_empty() {
+                return Err(match compare() {
+                    // The address table can contain a device for minutes after the
+                    // device left.
+                    Ok(()) | Err(Error::Unreachable) => Error::StoppedAnswering,
+                    Err(error) => error,
+                });
+            }
             let is_due = compared_at.elapsed() >= interval;
             // The comparison can take a second, which must not look like the
             // response time of a port. All connections therefore end before it.
@@ -224,7 +249,7 @@ impl<'a> Check<'a> {
                 compare()?;
                 compared_at = Instant::now();
                 self.launch(device)?;
-            } else if !is_due {
+            } else if !is_due && !is_lost {
                 self.launch(device)?;
             }
             if self.attempts.is_empty() {
@@ -236,7 +261,7 @@ impl<'a> Check<'a> {
         if self.has_answer || self.ports.is_empty() {
             Ok(())
         } else if self.launched < self.ports.len() {
-            Err(Error::NoAnswer(self.done))
+            Err(Error::NoAnswer(self.launched))
         } else {
             Err(Error::Unreachable)
         }
@@ -258,7 +283,7 @@ impl<'a> Check<'a> {
                 break;
             };
             let timeout = timeout.min(self.longest_timeout);
-            let attempt = Attempt::start(device, port, timeout, is_second)?;
+            let attempt = Attempt::start(device, port, timeout, is_second, self.connect)?;
             self.attempts.push(attempt);
         }
         Ok(())
@@ -295,6 +320,9 @@ impl<'a> Check<'a> {
     }
 
     fn finish(&mut self, attempt: &Attempt, state: State, now: Instant) {
+        if state != State::Blocked {
+            self.lost = 0;
+        }
         match state {
             State::Open | State::Closed => {
                 self.has_answer = true;
@@ -307,7 +335,10 @@ impl<'a> Check<'a> {
                     return;
                 }
             }
-            State::Blocked => {}
+            State::Blocked => {
+                self.lost += usize::from(self.has_answer);
+                return;
+            }
         }
         self.done += 1;
         if state == State::Open {
@@ -341,11 +372,12 @@ impl Attempt {
         port: u16,
         timeout: Duration,
         is_second: bool,
+        connect: Connect,
     ) -> io::Result<Self> {
         let (socket, target) = open_socket(device, port)?;
         socket.set_nonblocking(true)?;
         let started = Instant::now();
-        let state = match socket.connect(&target) {
+        let state = match connect(&socket, &target) {
             Err(error) if error.raw_os_error() == Some(libc::EINPROGRESS) => None,
             Ok(()) => Some(connected_state(&socket)),
             Err(error) => Some(state_of(error)?),
@@ -574,6 +606,50 @@ mod tests {
         // The check opened no connection after the third comparison.
         assert!((13..100).contains(&check.launched), "{}", check.launched);
         assert_eq!(check.done, check.launched);
+    }
+
+    /// Connects only to the ports above the well-known ones. The device leaves the
+    /// network before the check of the others.
+    fn connect_until_the_device_leaves(socket: &Socket, target: &SockAddr) -> io::Result<()> {
+        match target.as_socket() {
+            Some(address) if address.port() < 1_024 => {
+                Err(io::Error::from_raw_os_error(libc::EHOSTDOWN))
+            }
+            _ => socket.connect(target),
+        }
+    }
+
+    #[test]
+    fn a_device_that_leaves_ends_the_check() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let run = |lost: u16, comparison: fn() -> Result<(), Error>| {
+            let mut ports = vec![port_of(&listener); 20];
+            ports.extend(1..=lost);
+            let mut events = Vec::new();
+            let mut on_event = |event| events.push(event);
+            let mut check = Check::new(&ports, 0, &mut on_event);
+            check.connect = connect_until_the_device_leaves;
+            let result = check.run(
+                &this_mac(),
+                COMPARISON_INTERVAL,
+                &Control::default(),
+                comparison,
+            );
+            (result, check.done, check.open.len())
+        };
+        // The address table can still contain the device.
+        for comparison in [|| Ok(()), || Err(Error::Unreachable)] {
+            let (result, done, open) = run(1_000, comparison);
+            assert!(matches!(result, Err(Error::StoppedAnswering)), "{result:?}");
+            assert_eq!((done, open), (20, 20));
+        }
+        let (result, ..) = run(1_000, || Err(Error::AddressReused));
+        assert!(matches!(result, Err(Error::AddressReused)), "{result:?}");
+        // A short failure does not end the check, but the check counts no port that
+        // the connection did not reach.
+        let (result, done, open) = run(11, || Err(Error::AddressReused));
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!((done, open), (20, 20));
     }
 
     #[test]

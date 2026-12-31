@@ -32,6 +32,12 @@ pub enum Error {
     /// The device does not answer at all.
     #[error("The device does not answer. Make sure that it is on, and scan the network again")]
     Unreachable,
+    /// The device answered at first, and then left the network.
+    #[error(
+        "The device stopped answering during the check, so the list is not complete. Make sure \
+         that the device is on, and check the ports again"
+    )]
+    StoppedAnswering,
     /// None of the first ports of the device answers. The value is their number.
     #[error("The device does not answer. None of the first {0} ports answered")]
     NoAnswer(usize),

@@ -12,7 +12,7 @@ use vicinity_core::{
     identification::Identification,
     inventory::{DeviceRecord, Inventory, NetworkId, NetworkRecord, Reaction},
     network::{Interface, ScanRange},
-    ports::Port,
+    ports::{Port, SHOWN_PORTS},
     vendor,
 };
 use vicinity_macos::{Control, Error, PortEvent, ScanProgress, ScanResult, SelectedDevice};
@@ -57,16 +57,12 @@ pub struct Scan {
     _task: Task<()>,
 }
 
-/// The number of open ports that the page shows, and that the app identifies. Some
-/// firewalls accept connections on every port, and thousands of rows make the
-/// window slow.
-pub const SHOWN_PORTS: usize = 200;
-
 /// The check of the ports of a device.
 pub struct PortCheck {
     /// All ports of the check.
     numbers: Arc<[u16]>,
-    /// The number of finished ports.
+    /// The number of finished ports. A device that leaves the network for a moment
+    /// makes the number smaller than the total.
     pub done: usize,
     /// The estimated time until the end.
     pub time_left: Option<Duration>,
@@ -186,10 +182,7 @@ impl PortCheck {
     fn finish(&mut self, result: Result<Vec<Port>, Error>) {
         self.running = None;
         match result {
-            Ok(open) => {
-                self.done = self.total();
-                self.open = open;
-            }
+            Ok(open) => self.open = open,
             Err(Error::Canceled) => {}
             Err(Error::NoAnswer(done)) => {
                 self.done = done;
@@ -1074,6 +1067,8 @@ mod tests {
         };
         assert_eq!(numbers(&check), [22, 80, 443]);
         check.finish(Err(Error::Canceled));
+        assert_eq!(numbers(&check), [22, 80, 443]);
+        check.finish(Err(Error::StoppedAnswering));
         assert_eq!(numbers(&check), [22, 80, 443]);
         check.finish(Err(Error::AddressReused));
         assert!(check.open.is_empty() && check.error.is_some());

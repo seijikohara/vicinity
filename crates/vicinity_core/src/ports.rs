@@ -151,6 +151,10 @@ impl PortScope {
     }
 }
 
+/// The number of open ports that the app shows, and that it identifies. Some
+/// firewalls accept connections on every port, and thousands of rows make the
+/// window slow.
+pub const SHOWN_PORTS: usize = 200;
 /// The number of all port numbers, with the invalid number 0.
 const PORTS: usize = 1 << u16::BITS;
 /// The last port that the IANA reserves for services of the system.
