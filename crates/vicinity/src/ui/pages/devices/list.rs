@@ -176,12 +176,14 @@ pub(super) const fn kind_icon(kind: DeviceKind) -> IconName {
 pub(super) fn state(entry: &DeviceEntry, now: Timestamp) -> String {
     match (entry.presence, entry.last_seen) {
         _ if entry.is_this_mac => "This Mac".to_owned(),
-        (Presence::Here, _) | (_, None) => "Here now".to_owned(),
+        (Presence::Here, _) => "Here now".to_owned(),
+        (Presence::Silent, _) => "No answer".to_owned(),
+        (Presence::Waiting, _) | (_, None) => "No answer yet".to_owned(),
         (_, Some(time)) => format::seen(time, now),
     }
 }
 
-/// Shows a filled dot for a device in the network, and a ring for the others.
+/// Shows a filled dot for a device that answers, and a ring for the others.
 fn dot(presence: Presence, color: Hsla) -> impl IntoElement {
     div()
         .flex_none()
@@ -365,11 +367,13 @@ mod tests {
         gone.presence = Presence::Gone;
         let mut new = entry(2, "Lamp", DeviceKind::Iot);
         new.is_new = true;
-        let accepts = |filter: Filter| (filter.accepts(&gone), filter.accepts(&new));
-        assert_eq!(accepts(Filter::All), (true, true));
-        assert_eq!(accepts(Filter::New), (false, true));
-        assert_eq!(accepts(Filter::Here), (false, true));
-        assert_eq!(accepts(Filter::Gone), (true, false));
+        let mut silent = entry(3, "Phone", DeviceKind::Phone);
+        silent.presence = Presence::Silent;
+        let accepts = |filter: Filter| [&gone, &new, &silent].map(|entry| filter.accepts(entry));
+        assert_eq!(accepts(Filter::All), [true, true, true]);
+        assert_eq!(accepts(Filter::New), [false, true, false]);
+        assert_eq!(accepts(Filter::Here), [false, true, false]);
+        assert_eq!(accepts(Filter::Gone), [true, false, false]);
     }
 
     #[test]
@@ -379,6 +383,13 @@ mod tests {
         assert_eq!(state(&entry, now), "Here now");
         entry.presence = Presence::Unknown;
         assert_eq!(state(&entry, now), "Seen 2 h ago");
+        entry.presence = Presence::Silent;
+        assert_eq!(state(&entry, now), "No answer");
+        // No scan asked the device so far. A running scan has no time yet.
+        entry.presence = Presence::Waiting;
+        assert_eq!(state(&entry, now), "No answer yet");
+        entry.last_seen = None;
+        assert_eq!(state(&entry, now), "No answer yet");
         entry.is_this_mac = true;
         assert_eq!(state(&entry, now), "This Mac");
     }

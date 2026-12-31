@@ -43,6 +43,10 @@ use crate::{
 
 /// The number of changes that the history shows.
 const HISTORY: usize = 20;
+/// Explains the state “No answer”.
+const NO_ANSWER: &str = "The device did not answer the latest scan. Only the address table of \
+                         macOS contains it, for up to 20 minutes after the device left. A device \
+                         that sleeps or ignores requests also does not answer.";
 
 impl DevicesPage {
     pub(super) fn render_details(
@@ -76,10 +80,17 @@ impl DevicesPage {
             .gap_5()
             .p_4()
             .child(self.render_identity(entry.kind, record.as_ref(), &entry.name, cx))
+            .when(entry.presence == Presence::Silent, |this| {
+                this.child(explanation(NO_ANSWER, cx).id("no-answer").test_support())
+            })
             .when_some(record.as_ref(), |this, record| {
                 this.child(self.render_operations(
                     record,
-                    entry.presence == Presence::Here,
+                    // A device that ignores a scan can still have open ports.
+                    matches!(
+                        entry.presence,
+                        Presence::Here | Presence::Silent | Presence::Waiting
+                    ),
                     entry.is_this_mac,
                     cx,
                 ))

@@ -1,8 +1,8 @@
 # Use Vicinity
 
-This guide is for people who installed Vicinity.
-For the installation, read the [README](../README.md#install).
+The guide is for people who installed Vicinity. For the installation, read the [README](../README.md#install).
 
+- [Open the pages](#open-the-pages)
 - [Find the cause of a bad connection](#find-the-cause-of-a-bad-connection)
 - [Find the devices on your network](#find-the-devices-on-your-network)
 - [Choose a Wi-Fi channel](#choose-a-wi-fi-channel)
@@ -13,20 +13,26 @@ For the installation, read the [README](../README.md#install).
 - [Solve a problem](#solve-a-problem)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 
-The window has three pages: **Diagnosis**, **Devices**, and **Wi-Fi**.
-The bottom of the sidebar shows your network, the address of your Mac, and the state of a VPN.
+## Open the pages
 
-Vicinity measures the connection only while its window is open.
-If you close the window, the app quits.
+The sidebar shows three pages:
+
+| Page | Goal | Shortcut |
+| --- | --- | --- |
+| **Diagnosis** | [Find the cause of a bad connection](#find-the-cause-of-a-bad-connection), and measure the speed | <kbd>⌘1</kbd> |
+| **Devices** | [Find the devices on your network](#find-the-devices-on-your-network) | <kbd>⌘2</kbd> |
+| **Wi-Fi** | [Choose a Wi-Fi channel](#choose-a-wi-fi-channel) | <kbd>⌘3</kbd> |
+
+- **Current network:** The bottom of the sidebar shows your network, the address of your Mac, and the state of a VPN.
+- **Open window:** Vicinity measures the connection only while its window is open. If you close the window, the app quits.
 
 ## Find the cause of a bad connection
 
-The page **Diagnosis** measures your connection every second.
-The first results need a few seconds.
+The page **Diagnosis** measures your connection every second. The first results need a few seconds.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/diagnosis-problem-dark.png">
-  <img src="images/diagnosis-problem-light.png" alt="The page Diagnosis with a problem at the provider">
+  <img src="images/diagnosis-problem-light.png" alt="The page Diagnosis with a problem at the provider. The provider loses 22% of the requests, and the Internet behind the provider is affected.">
 </picture>
 
 ### Read the route
@@ -35,8 +41,8 @@ The route shows each part between your Mac and the Internet:
 
 | Part | Measurement |
 | --- | --- |
-| **Signal** | The strength of the Wi-Fi signal. Absent with a cable. |
-| **Access point** | The speed that your Mac uses to send to the access point. Absent with a cable. |
+| **Signal** | The strength of the Wi-Fi signal. The part is absent with a cable. |
+| **Access point** | The speed that your Mac uses to send to the access point. The part is absent with a cable. |
 | **Router** | The time until your router answers |
 | **Name lookup** | The time until a name server (DNS) finds the address of a website |
 | **Provider** | The time until the first device of your Internet provider answers |
@@ -47,125 +53,185 @@ Each part has a state:
 | State | Meaning |
 | --- | --- |
 | **Good** | The part works well. |
-| **Needs attention** | The part works, but it is slow or loses data. |
+| **Needs attention** | The part works, but the part is slow or loses data. |
 | **Problem** | The part is the cause of a failure. |
-| **Affected** | The part fails because of another part. |
+| **Affected** | The part loses data because of another part. |
 | **No result** | Vicinity has no measurement of the part. |
 
 Gaps in the line between two parts show the share of the lost requests.
 
-Click a part to see a chart of the last 5 minutes.
-The shaded area shows the usual range. Red marks show requests without an answer.
-Point to the chart to read the time and the value.
+To see a chart of the last 5 minutes, click a part:
+
+- **Usual range:** The shaded area shows the usual range.
+- **Lost requests:** Red marks show the requests without an answer.
+- **Speed test:** A gray area shows the time of a [speed test](#measure-the-speed).
+- **Exact value:** Point to the chart to read the time and the value.
 
 ### Read the findings
 
 The list **Findings** starts with the most important problem.
 Click a finding to see the explanation, the measured values, and the list **What you can do**.
 
-Vicinity uses the measurements of the last minute for the findings.
-A finding thus disappears within about one minute after you solve the problem.
-The finding about two devices with the same address needs about five minutes.
+A finding uses only recent measurements, so the finding disappears after you solve the problem:
 
-| Finding | Usual cause | First step |
+| Measurement | Period of the results |
+| --- | --- |
+| Signal and access point | The last 10 seconds |
+| Router, provider, and Internet | The last minute |
+| Name servers | The last 2 minutes |
+| Two devices with the same address | The last 5 minutes |
+
+The table contains the findings that need an action:
+
+| Finding | Common cause | First step |
 | --- | --- | --- |
-| This Mac is not connected to a network | Wi-Fi is off, or a cable is loose | Turn on Wi-Fi, and choose your network |
-| Vicinity has no permission to reach your network | macOS blocks the app | [Change the permission](#change-the-permissions) |
-| This network waits for you to sign in | A hotel, café, or airport needs a sign-in | Open a web browser, and sign in |
-| The Wi-Fi signal is weak | The distance to the access point | Move closer to the access point |
-| Other radio sources disturb your Wi-Fi | Microwave ovens, Bluetooth, or USB 3 devices | Use the 5 GHz or 6 GHz band |
-| The access point sends slowly in spite of a good signal | A busy channel or a busy access point | Turn Wi-Fi off and on again |
-| Your router does not answer | The router is frozen or disconnected | Restart the router |
-| Data gets lost on the way to your router | A busy channel or a defective cable | [Choose another channel](#choose-a-wi-fi-channel), or replace the cable |
-| Your router answers slowly | A large upload or download | Pause uploads, downloads, and backups |
-| Names of websites are not found | No name server answers | Restart the router |
-| A name server does not answer | One of several name servers is off | Remove this server in the network settings |
-| Your name servers answer slowly | A slow name server | Add a faster server in the network settings |
-| Your Internet provider is not reachable | An outage, or a modem without a connection | Look at the lights of the modem |
-| Data gets lost between your router and the provider | The line, the modem, or the provider | Restart the modem |
-| The Internet is not reachable behind your provider | An outage at the provider | Wait for a few minutes |
-| Data gets lost on the Internet | A busy line, or the provider | Pause large uploads and downloads |
-| The Internet answers slowly | A busy line | Pause uploads, downloads, and backups |
-| IPv6 does not work | The router or the provider | Restart the router |
-| Your VPN interrupts the connection | The VPN | Disconnect the VPN, and connect it again |
-| Your VPN slows down the connection | A distant location of the VPN | Choose a closer location |
-| A VPN carries your traffic | The VPN is on. This is only a notice. | None |
-| Two devices use the same address | A manually entered address | Reconnect, or set the other device to DHCP |
+| This Mac is not connected to a network | Wi-Fi is off, or a cable is loose. | Turn on Wi-Fi, and choose your network. |
+| Vicinity has no permission to reach your network | macOS blocks the app. | [Change the permission](#change-the-permissions). |
+| This network waits for you to sign in | A hotel, café, or airport needs a sign-in. | Open a web browser, and sign in. |
+| The Wi-Fi signal is weak | The access point is too far away. | Move closer to the access point. |
+| Other radio sources disturb your Wi-Fi | Microwave ovens, Bluetooth devices, or USB 3 devices cause noise. | Use the 5 GHz or 6 GHz band. |
+| The access point sends slowly in spite of a good signal | The channel or the access point is busy. | Turn Wi-Fi off and on again. |
+| Your router does not answer | The router is frozen or disconnected. | Restart the router. |
+| Data gets lost on the way to your router | The channel is busy, or a cable is defective. | [Choose another channel](#choose-a-wi-fi-channel), or replace the cable. |
+| Your router answers slowly | A large upload or download is in progress. | Pause uploads, downloads, and backups. |
+| Names of websites are not found | No name server answers. | Restart the router. |
+| A name server does not answer | One of several name servers is off. | Remove the silent server in the network settings. |
+| Your name servers answer slowly | A name server is slow. | Add another server in the network settings, such as `1.1.1.1`. |
+| Your Internet provider is not reachable | The provider has an outage, or the modem has no connection. | Look at the lights of the modem. |
+| Data gets lost between your router and the provider | The line, the modem, or the provider is the cause. | Restart the modem. |
+| The Internet is not reachable behind your provider | The provider has an outage. | Wait for a few minutes. |
+| Data gets lost on the Internet | The line is busy, or the provider is the cause. | Pause large uploads and downloads. |
+| The Internet answers slowly | The line is busy. | Pause uploads, downloads, and backups. |
+| IPv6 does not work | The router or the provider is the cause. | Restart the router. |
+| Your VPN interrupts the connection | The VPN does not answer. | Disconnect the VPN, and connect the VPN again. |
+| Your VPN slows down the connection | The location of the VPN is distant. | Choose a closer location. |
+| Two devices use the same address | Somebody entered an address manually. | Reconnect your Mac, or set the other device to DHCP. |
+
+The finding **A VPN carries your traffic** is only a notice and needs no action.
 
 ### See each server
 
-The table **Measured servers** lists every server that Vicinity measures:
+To see every server that Vicinity measures, click **Measured servers**:
 
 | Column | Content |
 | --- | --- |
-| **Time** | The usual time until the answer (median) |
+| **Time** | The median of the times until the answer |
 | **Highest** | The longest time |
-| **Jitter** | The change between two answers. A high value disturbs calls and games. |
+| **Jitter** | The average change between two answers. A high value disturbs calls and games. |
 | **Lost** | The share of the requests without an answer |
 
-If a part has several servers, the route shows the best one.
-One silent server thus does not cause a false alarm.
+If a part has several servers, the route shows the best one. One silent server therefore does not cause a false alarm.
+
+### Measure the speed
+
+The section **Speed** measures how much data your connection transfers. Vicinity never starts the test automatically.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/diagnosis-dark.png">
+  <img src="images/diagnosis-light.png" alt="The page Diagnosis with the title “Your connection works well”. All parts have the state Good. The section Speed at the lower end explains the test and has the button “Measure the speed”.">
+</picture>
+
+> [!IMPORTANT]
+> The test transfers a large amount of data. At 100 Mbit/s, the test uses up to 375 MB in each direction, and a higher speed uses more.
+>
+> Do not run the test on a connection with a data limit, such as a personal hotspot.
+
+1. Read the notice in the section **Speed**.
+2. Click **Measure the speed**. The test needs up to 30 seconds.
+3. Read the result:
+
+   | Value | Meaning |
+   | --- | --- |
+   | **Download** | The speed from the Internet to your Mac |
+   | **Upload** | The speed from your Mac to the Internet |
+   | **Responsiveness** | The number of answers per minute (RPM) while the connection is busy. A low value disturbs calls and games. |
+   | **Idle latency** | The time until an answer without other traffic |
+   | **Under load** | The time until an answer while the connection is busy |
+
+The text next to the values explains the result. If Vicinity finds a cause for a low value, the text names the cause.
+
+- **Stop:** To stop the test, click **Stop**.
+- **Automatic end:** The test also ends if you close the window or change the network, even while the measurements are paused.
+- **Effect on the diagnosis:** The test makes all answers slower, so the route and the findings can show a problem during the test. Two minutes after the test, the values describe your usual connection again.
+- **Effect on other devices:** Other devices on your network can be slower during the test.
+- **Servers:** Vicinity uses the command `networkQuality` of macOS, which connects to servers of Apple.
 
 ### Pause, restart, and share the measurements
 
 | Goal | Action |
 | --- | --- |
-| Pause or resume the measurements | Click **Pause** or **Resume**, or press <kbd>⇧⌘P</kbd> |
-| Restart the measurements from the beginning | Press <kbd>⌘R</kbd> |
-| Copy the results as text | Click **Copy report**, or press <kbd>⇧⌘C</kbd> |
+| Pause or resume the measurements | Click **Pause** or **Resume**, or press <kbd>⇧⌘P</kbd>. |
+| Restart the measurements from the beginning | Press <kbd>⌘R</kbd>. |
+| Copy the results as text | Click **Copy report**, or press <kbd>⇧⌘C</kbd>. |
 
-Vicinity also restarts the measurements after your Mac sleeps or changes the network.
-The charts keep the earlier results after a pause, but not after a change of the network.
+- **Automatic restart:** Vicinity also restarts the measurements after your Mac sleeps or changes the network.
+- **Charts:** The charts keep the earlier results after a pause, but not after a change of the network.
 
-You can send the report to your provider or publish it.
-It contains the measurements, the findings, and the version of Vicinity.
-It contains neither the name of your Wi-Fi network nor an address.
-The report writes **Server 1** instead of the address of a name server.
+You can send the report to your provider or publish the report:
+
+- **Content:** The report contains the measurements, the findings, the result of the speed test, and the version of Vicinity.
+- **Absent data:** The report contains neither the name of your Wi-Fi network nor an address. For a name server, the report shows **Server 1** instead of the address.
 
 ## Find the devices on your network
 
-Open the page **Devices**, and click **Scan**.
-Scan only a network that you own or administer. Some companies forbid scans.
+> [!IMPORTANT]
+> Scan only a network that you own or administer. Some companies forbid scans.
+
+1. Open the page **Devices**.
+2. Click **Scan**. To stop the scan, press <kbd>⌘.</kbd>.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/devices-dark.png">
-  <img src="images/devices-light.png" alt="The page Devices with the details of a device">
+  <img src="images/devices-light.png" alt="The page Devices with a list of 16 devices. The details of a speaker show its name, kind, notes, addresses, model, and services.">
 </picture>
 
-A scan usually covers your entire network.
-One scan covers at most 1,022 addresses (a /22 network).
-In a larger network, click the range in the toolbar, and select the part to scan.
-
-To stop a scan, press <kbd>⌘.</kbd>.
+- **Size:** One scan covers at most 1,022 addresses (a /22 network). If the network is not larger, the scan covers the entire network.
+- **Larger network:** Click the range in the toolbar, and select the part to scan.
+- **IPv6:** A network has too many IPv6 addresses to ask each one. Vicinity therefore sends requests to all devices at once, and reads the address table of macOS.
+- **Device without an IPv4 address:** If the address table contains the device, Vicinity also sends a request to the device. The list shows the device with its IPv6 address.
+- **Several addresses:** Vicinity combines the IPv4 and IPv6 addresses with the same hardware address (MAC) to one device.
 
 ### Read the list
 
 | Label | Meaning |
 | --- | --- |
-| **New** | Vicinity found the device for the first time after the first complete scan of this network. |
+| **New** | Vicinity found the device for the first time after the first complete scan of the network. |
 | **Shared address** | Two devices use the same address. |
 | **This Mac** | The device is your Mac. |
-| **Here now** | A scan found the device in the last 15 minutes. |
-| **Seen … ago** | The last scan that found the device is older. |
+| **Here now** | The device answered a scan in the last 15 minutes. |
+| **No answer** | A scan asked the device in the last 15 minutes, but got no answer. Only the address table of macOS contains the device. |
+| **No answer yet** | Only the address table of macOS contains the device. The running scan still waits for an answer, or no scan asked the device. |
+| **Seen … ago** | The latest answer or question is older, or a later scan did not find a device with the state **No answer**. |
 
-After the first complete scan of a network, Vicinity treats all its devices as known.
-Each later device gets the label **New** until you mark it as known.
-If you stop the first scan, the next complete scan counts as the first one.
-In a network with several parts, each part has its own first scan.
+The state **No answer** has several possible causes:
 
-A device is gone after three complete scans did not find it.
-Stopped scans and scans of one part of the network do not count.
+- **Absence:** The device left the network or is off. macOS keeps the address for up to 20 minutes.
+- **Sleep:** The device sleeps. Phones and tablets often sleep while nobody uses them.
+- **Ignored requests:** The device ignores the requests, for example because of its firewall.
+
+> [!NOTE]
+> A canceled scan, or a scan of another part of the network, does not ask each device.
+> Without a question and an answer, the state and the time of a device do not change.
+
+Vicinity decides from complete scans which devices are new or gone:
+
+- **Known devices:** After the first complete scan of a network, Vicinity treats all devices of the scan as known.
+- **New devices:** Each later device gets the label **New** until you mark the device as known.
+- **Stopped first scan:** If you stop the first scan, the next complete scan counts as the first one.
+- **Network with several parts:** Each part has its own first scan.
+- **Gone devices:** A device is gone after three complete scans did not find the device. Stopped scans and scans of one part of the network do not count.
 
 | Goal | Action |
 | --- | --- |
-| Show only new, present, or gone devices | Select **New**, **Here now**, or **Gone** in the toolbar |
-| Search for a device | Press <kbd>⌘F</kbd>, and enter a name, kind, manufacturer, or address |
-| Sort the list | Select an order next to **Sort by** |
-| Mark all new devices as known | Click **Mark all as known** |
-| Copy the address of the selected device | Press <kbd>⌘C</kbd> |
-| Export the devices of this network | Press <kbd>⇧⌘E</kbd> |
+| Show only new, present, or gone devices | Select **New**, **Here now**, or **Gone** in the toolbar. |
+| Search for a device | Press <kbd>⌘F</kbd>, and enter a name, kind, manufacturer, or address. |
+| Sort the list | Click **Sort by …**, and select an order. |
+| Mark all new devices as known | Click **Mark all as known**. |
+| Copy the address of the selected device | Press <kbd>⌘C</kbd>. |
+| Export the devices of the network | Press <kbd>⇧⌘E</kbd>. |
 
-The exported CSV file contains the names, addresses, and notes of your devices.
+> [!WARNING]
+> The exported CSV file contains the names, addresses, and notes of your devices.
 
 ### See and change the details
 
@@ -173,46 +239,52 @@ Click a device to see its details:
 
 | Section or control | Content |
 | --- | --- |
-| Name | Enter your own name. Clear the field to restore the detected name. |
+| Name | Enter your own name. To restore the detected name, clear the field. |
 | Kind | Select the correct kind if the estimate is wrong. **Automatic** restores the estimate. |
 | **Notes** | Your own text |
-| **Check ports** | Tries 100 common ports of this device, and lists the open ones. The device must still have the same address. |
+| **Check ports** | Tries 100 common ports of the device, and lists the open ones. The device must still have the same address. |
 | **Wake** | Sends a wake message to a sleeping device |
 | **Mark as known** | Removes the label **New** |
-| **Forget…** | Deletes the record of the device. A later scan can find it again as a new device. |
+| **Forget…** | Deletes the record of the device. A later scan can find the device again as a new device. |
 | **Addresses** | All IP addresses and the hardware address (MAC) |
 | **Device** | Manufacturer, model, host name, and response time |
 | **Announced services** | The services that the device offers to the network |
 | **How Vicinity knows** | The methods that found the device, and the reasons for its kind |
-| **History** | The first and last scan with the device, and its last 20 changes |
+| **History** | The first and the last scan with the device, and the last 20 changes |
 
-For some open ports, Vicinity shows a button:
-**Open in Browser**, **Connect with SSH**, **Show Files in Finder**, or **Share Screen**.
-
-Vicinity does not store the model and the services. Scan the network again to see them after a restart.
+- **Open ports:** For some open ports, Vicinity shows a button: **Open in Browser**, **Connect with SSH**, **Show Files in Finder**, or **Share Screen**.
+- **After a restart:** Vicinity does not store the model and the services. To see both after a restart, scan the network again.
 
 ### Understand private addresses
 
-Phones, tablets, and computers can use a private hardware address.
-Such an address does not reveal the manufacturer, and it can change.
-Vicinity then shows the device as new.
-If the device resembles a known one, the details name that device.
+Phones, tablets, and computers can use a private hardware address:
+
+- **Manufacturer:** A private address does not reveal the manufacturer.
+- **Change of the address:** A private address can change. Vicinity then shows the device as new.
+- **Similar device:** If the device resembles a known one, the details name the known device.
 
 ### Wake a device
 
-**Wake** works only if the settings of the device permit it.
-Vicinity must know the hardware address, and the device must be on the same network.
-The device needs about a minute to start.
+1. Click the device in the list.
+2. Click **Wake** in the details. The device needs about a minute to start.
+
+**Wake** works only under three conditions:
+
+- The settings of the device permit the wake message.
+- Vicinity knows the hardware address of the device.
+- The device is on the same network as your Mac.
 
 ## Choose a Wi-Fi channel
 
 The page **Wi-Fi** shows your connection and the access points nearby.
-It searches when you open it, and then every 30 seconds while it is visible.
-Your connection can be slower during a search.
+Vicinity searches when you open the page, and then every 30 seconds while the page is visible.
+
+> [!NOTE]
+> Your connection can be slower during a search.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/wifi-dark.png">
-  <img src="images/wifi-light.png" alt="The page Wi-Fi with the channels of the 5 GHz band and the networks nearby">
+  <img src="images/wifi-light.png" alt="The page Wi-Fi with the channels of the 5 GHz band. The advice below the chart recommends the channels 132 to 144, and a list shows the networks nearby.">
 </picture>
 
 ### Read the quality of the signal
@@ -227,24 +299,29 @@ Your connection can be slower during a search.
 ### Change the channel
 
 1. Select the band of your network: **2.4 GHz**, **5 GHz**, or **6 GHz**.
-2. Read the advice below the chart. It names the least busy channel for the width of your network.
-3. Open the settings of your router, and select this channel. Vicinity does not change the router.
+2. Read the advice below the chart. The advice names the least busy channel for the width of your network, or tells you to keep your channel.
+3. Open the settings of your router, and select the recommended channel. Vicinity does not change the router.
 
-The chart shows each network as a shape. The width of the shape is the width of its channel, and the height is its signal.
-The colors below the chart show the use by other networks: **Free**, **Lightly used**, **Busy**, or **Crowded**.
+The chart explains the advice:
 
-Radar uses some channels of the 5 GHz band.
-An access point must leave such a channel when it detects radar. The advice mentions this case.
+- **Shape:** Each shape is a network. The width of the shape is the width of the channel, and the height is the signal.
+- **Colors:** The colors below the chart show the use by other networks: **Free**, **Lightly used**, **Busy**, or **Crowded**.
+- **Radar:** Radar uses some channels of the 5 GHz band. An access point must leave the channel when the access point detects radar. The advice mentions the case.
 
 ### Read the list of the networks
 
-- Click a column to sort by it. Click it again to reverse the order.
-- Select a network to emphasize it in the chart.
-- **Hidden network** means that the access point does not send its name.
-- **Hidden by macOS** means that Vicinity cannot use your location. [Change the permission](#change-the-permissions) to see the names.
+| Goal | Action |
+| --- | --- |
+| Sort the list | Click a column. To reverse the order, click the column again. |
+| Emphasize a network in the chart | Select the network. |
 
-A warning appears if your own network has no password or uses WEP or WPA.
-Select WPA2 or WPA3 in the settings of your router.
+| Text | Meaning |
+| --- | --- |
+| **Hidden network** | The access point does not send its name. |
+| **Hidden by macOS** | Vicinity cannot use your location. To see the names, [change the permission](#change-the-permissions). |
+
+> [!WARNING]
+> If your own network has no password or uses WEP or WPA, the page shows a warning. Select WPA2 or WPA3 in the settings of your router.
 
 ## Change the settings
 
@@ -252,34 +329,35 @@ Press <kbd>⌘,</kbd> to open the settings:
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| **Servers on the Internet** | `1.1.1.1`, `8.8.8.8`, `2606:4700:4700::1111`, `2001:4860:4860::8888` | The servers for the measurements of the Internet. Separate them with commas or spaces. Enter at least one IPv4 address. |
+| **Servers on the Internet** | `1.1.1.1`, `8.8.8.8`, `2606:4700:4700::1111`, `2001:4860:4860::8888` | The servers for the measurements of the Internet. Separate the addresses with commas or spaces, and enter at least one IPv4 address. |
 | **Look for a sign-in page** | On | Requests a small page from `captive.apple.com` to detect a network that waits for a sign-in |
-| **Speed of a scan** | **Normal** | **Gentle** sends at most 50 messages per second instead of 200. Use it if your router stops during a scan. |
-| **Scan known networks automatically** | Off | Starts a scan when you open the page **Devices** in a network that you scanned before. It scans once after each start of the app. |
+| **Speed of a scan** | **Normal** | **Normal** sends at most 200 messages per second, and **Gentle** at most 50. Select **Gentle** if your router stops during a scan. |
+| **Scan known networks automatically** | Off | Starts a scan when you open the page **Devices** in a network that you scanned before. The scan runs once after each start of the app. |
 | **Text size** | 16 | Changes the size of the text in the window, from 12 to 22 |
-| **Records of devices** | None | **Delete all records…** removes all devices, names, and notes of all networks. You cannot undo it. |
+| **Records of devices** | None | **Delete all records…** removes all devices, names, and notes of all networks. |
 
 To restore the servers, click **Use the defaults**.
 
+> [!CAUTION]
+> You cannot restore deleted records.
+
 ## Change the permissions
 
-| Permission | Purpose | Without the permission |
+| Permission | Purpose | Effect without the permission |
 | --- | --- | --- |
 | **Local Network** | Vicinity sends messages to your router and to the devices on your network. | The measurement of the router, the scan, **Check ports**, and **Wake** do not work. The page **Wi-Fi** and the measurements of the Internet work. |
-| **Location Services** | macOS shows the names of Wi-Fi networks only to apps that can use your location. | The names and the BSSIDs are absent. The channels, the signals, and the advice work. |
+| **Location Services** | macOS shows the names of Wi-Fi networks only to apps that can use your location. | The names and the BSSIDs are absent, and Vicinity uses the region in System Settings as the country. The channels, the signals, and the advice work. |
 
-Vicinity does not read your position. It uses the second permission only to get the names of the networks.
+Vicinity does not read your position. The app uses **Location Services** only to get the names, the BSSIDs, and the country of the networks.
 
 To change a permission later:
 
-1. Open **System Settings**, and select **Privacy & Security**.
+1. Open **System Settings** > **Privacy & Security**.
 2. Select **Local Network** or **Location Services**.
 3. Turn **Vicinity** on or off.
 
-macOS 14 has no permission for the local network, so Vicinity works there without this step.
-
-After an update, macOS can ignore the permission for the local network, although the switch is on.
-The reason is the missing certificate from Apple. Turn the switch off and on again.
+- **macOS 14:** The system has no permission for the local network, so Vicinity works without the permission.
+- **After an update:** macOS can ignore the permission for the local network, although the switch is on. The reason is the missing certificate from Apple. Turn the switch off and on again.
 
 ## What Vicinity sends
 
@@ -291,29 +369,36 @@ Vicinity has no account, no telemetry, and no search for updates.
 | --- | --- | --- |
 | Your router | 1 second | An echo request (ping) |
 | The servers in the setting **Servers on the Internet** | 1 second | An echo request |
-| The first device of your provider | 1 second | An echo request to the first IPv4 server that expires at this device |
+| The first device of your provider | 1 second | An echo request to the first IPv4 server that expires at the device |
 | The devices between your Mac and the provider | 5 minutes, or 30 seconds until Vicinity finds the provider | Up to 6 echo requests that find the first device of the provider |
 | The name servers of your Mac | 2 seconds | A question for the address of `apple.com` |
 | `captive.apple.com` | 30 seconds, or 5 seconds without a connection | An unencrypted request (HTTP) for a small page |
 
-If a VPN carries all traffic, Vicinity also sends an echo request to the first server outside the VPN every second.
-It compares both ways to find out whether the VPN causes a problem.
-The server then sees the address of your own connection.
+- **VPN:** If a VPN carries all traffic, Vicinity also sends an echo request to the first server outside the VPN every second. The comparison shows whether the VPN causes a problem.
+- **Your address outside the VPN:** The first server then sees the address of your own connection.
+- **IPv6:** Vicinity measures the IPv6 servers only if your network offers IPv6.
+- **Stop all requests in the table:** Click **Pause**.
+- **Stop only the requests to `captive.apple.com`:** Turn off the setting **Look for a sign-in page**.
 
-Vicinity measures the IPv6 servers only if your network offers IPv6.
+### During a speed test
 
-- **Pause** stops all these requests.
-- The setting **Look for a sign-in page** stops only the requests to `captive.apple.com`.
+After you click **Measure the speed**, macOS connects to servers of Apple:
+
+- **Data:** macOS downloads and uploads as much data as your connection permits for up to 30 seconds.
+- **Your address:** Apple sees the address of your connection.
+- **End:** **Stop** ends the test, but **Pause** does not.
 
 ### During a scan
 
-A scan contacts only the addresses of your own network.
-It uses these methods:
+A scan contacts only the addresses of your own network:
 
 | Destination | Content |
 | --- | --- |
 | Each address in the range that the toolbar shows | An echo request, at most two times |
 | All devices on your network | Questions for services with Bonjour and UPnP |
+| All devices on your network that use IPv6 | An echo request to the address `ff02::1`, two times |
+| Each device that answers over IPv6 | An echo request |
+| Each device without an IPv4 address in the address table of macOS | An echo request over IPv6, at most two times |
 | Each device in the range that Vicinity found | A question for its NetBIOS name |
 | Each device in the range that offers a UPnP description | A request for the description |
 | A name server inside your network | Questions for the host names of the devices |
@@ -322,56 +407,83 @@ Vicinity does not send the addresses of your devices to a name server outside yo
 
 ### Check ports and wake
 
-**Check ports** opens a connection to 100 common ports of the selected device. It sends no data, and it does not try passwords.
-Your router can give the address of a device to another device.
-Vicinity thus first compares the hardware address (MAC) in the address table of macOS.
-If the table does not contain the device, Vicinity sends one echo request to its address.
-It opens no connection if another device answers.
+**Check ports** opens a connection to 100 common ports of the selected device:
 
-**Wake** sends three messages to all devices on your network. Only the selected device reacts to them.
+- **Content:** Vicinity sends no data over the connections and does not try passwords.
+- **Comparison of the device:** Your router can give the address of a device to another device. Vicinity therefore first compares the hardware address (MAC) in the address table of macOS.
+- **Missing entry:** If the table does not contain the device, Vicinity sends one echo request to the address.
+- **Another device:** Vicinity opens no connection if another device uses the address.
 
-Before a scan, **Check ports**, or **Wake**, Vicinity makes sure that your Mac is still in the network of the list.
+**Wake** sends three messages to all devices on your network. Only the selected device reacts to the messages.
+
+### Comparison of the network
+
+Vicinity makes sure that your Mac is still in the same network before an operation sends messages:
+
+| Operation | Network |
+| --- | --- |
+| A scan, **Check ports**, and **Wake** | The network of the list |
+| A speed test | The network of the measurements |
 
 ## What Vicinity stores
 
 | Content | Location |
 | --- | --- |
-| The devices of each network with names, notes, addresses, and history, and the names of these networks | `~/Library/Application Support/Vicinity/devices.json` |
+| The devices of each network with names, notes, addresses, and history, and the names of the networks | `~/Library/Application Support/Vicinity/devices.json` |
 | The settings and the position of the window | `~/Library/Preferences/io.github.seijikohara.vicinity.plist` |
 
-Vicinity does not store the measurements of the connection. They disappear when you quit the app.
-
-The history contains at most 1,000 events for each network.
+- **Measurements:** Vicinity does not store the measurements of the connection. The measurements disappear when you quit the app.
+- **History:** The history contains at most 1,000 events for each network.
 
 ## Solve a problem
 
+### Connection and speed
+
 | Problem or message | Solution |
 | --- | --- |
-| **macOS does not let Vicinity reach the devices on your network** | [Turn on the permission](#change-the-permissions) for the local network. If it is on, turn it off and on again. |
+| **macOS does not let Vicinity reach the devices on your network** | [Turn on the permission](#change-the-permissions) for the local network. If the permission is on, turn the switch off and on again. |
 | **This Mac is not connected to a network** | Turn on Wi-Fi, or connect a cable. |
 | **The measurements did not start** | Read the reason below the message, and click **Try again**. |
-| The part **Provider** has no result | Some providers do not answer such requests. The other parts still work. |
-| A scan does not find a device | Wake the device, and scan again. Some devices ignore all requests. A guest network can also hide devices from each other. |
-| A device is in the list, but it is off | macOS keeps its address for up to 20 minutes. Scan again later. |
-| A known device appears as new | It uses a new private address. Turn off the private address for your network in the settings of the device. |
-| The kind of a device is wrong | Select the correct kind in the details. |
+| **The speed test failed** | Read the reason in the message. Make sure that your Mac reaches the Internet, and try again. |
+| **The connection of this Mac changed …** below **Speed** | If the measurements are paused, click **Resume**. Then measure the speed again. |
+| The part **Provider** has no result. | Some providers do not answer the requests. The other parts still work. |
+
+### Devices
+
+| Problem or message | Solution |
+| --- | --- |
+| A scan does not find a device. | Wake the device, and scan again. Some devices ignore all requests. A guest network can also hide devices from each other. |
+| A device is in the list, but the device is off. | macOS keeps the address for up to 20 minutes. Scan again to see the state **No answer**. |
+| A device has the state **No answer**, but the device is on. | The device sleeps or ignores the requests. Wake the device, and scan again. |
+| A known device appears as new. | The device uses another private address. Turn off the private address for your network in the settings of the device. |
+| The kind of a device is wrong. | Select the correct kind in the details. |
 | **The address is not part of your network** | The device belongs to another network. Select a device from the current list. |
 | **The connection of this Mac changed** | Vicinity sent nothing, because the list showed another network. Look at the current list, and try again. |
-| **Another device uses the address of this device now** | Scan the network again, and select the device in the new list. |
+| **Another device uses the address of this device now** | Scan the network again, and select the device in the updated list. |
 | **The device does not answer** | Make sure that the device is on, and scan the network again. |
 | **Vicinity cannot wake …** | Read the reason below the message. Scan the network, and try again. |
+
+### Files
+
+| Problem or message | Solution |
+| --- | --- |
 | **There are no devices to export** | Scan the network first. |
 | **Vicinity cannot write …** | Select another folder for the CSV file. |
 | **The change is not saved** | Make sure that your disk has free space and that you can write to `~/Library/Application Support/Vicinity`. |
 | **The file with your devices is damaged** | Vicinity starts with an empty list. The message names the copy of the damaged file. |
-| **The file with your devices is not readable** | Correct the permissions of `~/Library/Application Support/Vicinity`, and start Vicinity again. Until then, it does not save changes. |
+| **The file with your devices is not readable** | Correct the permissions of `~/Library/Application Support/Vicinity`, and start Vicinity again. Until then, Vicinity does not save changes. |
+
+### Wi-Fi and settings
+
+| Problem or message | Solution |
+| --- | --- |
 | **This Mac has no Wi-Fi** | The page **Wi-Fi** needs a Wi-Fi interface. The other pages work with a cable. |
 | **Wi-Fi is off** | Turn on Wi-Fi in Control Center. |
-| **The search for Wi-Fi networks failed** | Wait for a few seconds, and click **Scan**. |
-| The names of the Wi-Fi networks are absent | [Turn on the permission](#change-the-permissions) for the location. |
+| **Vicinity cannot find Wi-Fi networks** or **The search for Wi-Fi networks failed** | Wait for a few seconds, and click **Scan again**. |
+| The names of the Wi-Fi networks are absent. | [Turn on the permission](#change-the-permissions) for the location. |
 | **… is not an IP address** | Correct the entry in **Servers on the Internet**. Enter addresses, not names. |
 | **Enter at least one IPv4 address** | Add an address such as `1.1.1.1`. |
-| **macOS reported an error** | Try again. If the message stays, [report it](https://github.com/seijikohara/vicinity/issues) with its text. |
+| **macOS reported an error** | Try again. If the message stays, [report the error](https://github.com/seijikohara/vicinity/issues) with the text of the message. |
 
 ## Keyboard shortcuts
 
@@ -392,7 +504,7 @@ The history contains at most 1,000 events for each network.
 | Minimize the window | <kbd>⌘M</kbd> |
 | Hide Vicinity, or hide the other apps | <kbd>⌘H</kbd>, <kbd>⌥⌘H</kbd> |
 
-These shortcuts work in the lists of the devices and the networks:
+The following shortcuts work in the lists of the devices and the networks:
 
 | Action | Shortcut |
 | --- | --- |
@@ -400,5 +512,5 @@ These shortcuts work in the lists of the devices and the networks:
 | Select the first or the last row | <kbd>Home</kbd> or <kbd>⌘↑</kbd>, <kbd>End</kbd> or <kbd>⌘↓</kbd> |
 | Copy the IP address of a device, or the BSSID of a network | <kbd>⌘C</kbd> |
 
-To reach a control without the pointer, press <kbd>Tab</kbd>.
-To close a dialog, press <kbd>Esc</kbd>.
+- **Move without the pointer:** To reach a control, press <kbd>Tab</kbd>.
+- **Dialogs:** To close a dialog, press <kbd>Esc</kbd>.

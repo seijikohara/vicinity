@@ -13,16 +13,18 @@ use std::{
     time::Duration,
 };
 
-use futures_channel::mpsc;
+use futures_channel::{mpsc, oneshot};
 use jiff::{SignedDuration, Timestamp, ToSpan as _};
-use vicinity::engine::{Engine, Location, Measuring, Radio, ScanRequest};
+use vicinity::engine::{Engine, Location, Measuring, Radio, ScanRequest, SpeedTesting};
 use vicinity_core::{
     MacAddress,
     channel::{Band, Channel, ChannelWidth},
+    device::Device,
     diagnosis::{LocalNetworkAccess, Measurements, Portal, Signal, Stage, Target, diagnose},
     inventory::{Coverage, NetworkId},
     network::{Interface, InterfaceKind, Ipv4Network, Ipv6Network, NetworkConfiguration},
     ports::{COMMON_PORTS, Port},
+    speed::Speed,
     statistics::Samples,
     wifi::{Security, Standard, WifiConnection, WifiNetwork},
 };
@@ -367,6 +369,34 @@ pub struct DemoEngine {
     /// Whether the functions fail.
     pub fails: bool,
     pub calls: Arc<Mutex<Vec<String>>>,
+    /// The result of the speed test. `None` keeps the test running.
+    pub speed: Option<Speed>,
+    /// More devices that a scan finds.
+    pub visitors: Vec<Device>,
+}
+
+/// Leaves a note when a speed test ends.
+struct EndOfTest {
+    calls: Arc<Mutex<Vec<String>>>,
+    /// The test runs as long as the sender exists.
+    _sender: Option<oneshot::Sender<Result<Speed, Error>>>,
+}
+
+impl Drop for EndOfTest {
+    fn drop(&mut self) {
+        let mut calls = self.calls.lock().expect("no test panics here");
+        calls.push("end of the speed test".into());
+    }
+}
+
+/// Returns the speed of the invented connection.
+pub fn speed() -> Speed {
+    Speed {
+        download: Some(287_000_000.),
+        upload: Some(94_000_000.),
+        responsiveness: Some(740.),
+        idle_latency: Some(Duration::from_millis(14)),
+    }
 }
 
 impl Default for DemoEngine {
@@ -377,6 +407,8 @@ impl Default for DemoEngine {
             radio: radio(),
             fails: false,
             calls: Arc::default(),
+            speed: Some(speed()),
+            visitors: Vec::new(),
         }
     }
 }
@@ -401,6 +433,30 @@ impl Engine for DemoEngine {
         })
     }
 
+    fn test_speed(&self) -> Result<SpeedTesting, Error> {
+        self.note("test the speed".into());
+        let (sender, result) = oneshot::channel();
+        let mut sender = Some(sender);
+        let answer = if self.fails {
+            Some(Err(Error::SpeedTest("the test returned no speed".into())))
+        } else {
+            self.speed.map(Ok)
+        };
+        if let Some(answer) = answer
+            && let Some(sender) = sender.take()
+        {
+            // The receiver exists until the end of the function.
+            _ = sender.send(answer);
+        }
+        Ok(SpeedTesting {
+            result,
+            test: Box::new(EndOfTest {
+                calls: Arc::clone(&self.calls),
+                _sender: sender,
+            }),
+        })
+    }
+
     fn configuration(&self) -> Result<NetworkConfiguration, Error> {
         let configuration = self.configuration.lock();
         Ok(configuration.expect("no test panics here").clone())
@@ -422,6 +478,7 @@ impl Engine for DemoEngine {
         }
         let mut devices = present_devices();
         devices.extend(new_devices());
+        devices.extend(self.visitors.iter().cloned());
         on_progress(ScanProgress {
             fraction: 0.42,
             devices: devices[..8].to_vec(),

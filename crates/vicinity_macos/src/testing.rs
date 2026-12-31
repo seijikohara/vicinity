@@ -23,3 +23,14 @@ pub(crate) fn loopback() -> Interface {
         dns_servers: Vec::new(),
     }
 }
+
+/// Returns whether this Mac answers echo requests. The stealth mode of the
+/// firewall also hides this Mac from itself.
+pub(crate) fn answers_itself() -> bool {
+    std::process::Command::new("/sbin/ping")
+        .args(["-c", "1", "-t", "1", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}

@@ -39,7 +39,8 @@ use crate::{
     wifi::{self, WifiState},
 };
 
-/// The number of results to keep for each destination, which cover one minute.
+/// The number of results to keep for each destination. They cover one minute, or
+/// two minutes for a name server.
 const WINDOW: usize = 60;
 /// The number of radio signals whose median counts.
 const SIGNAL_WINDOW: usize = 10;
@@ -69,6 +70,11 @@ const ROUTE_HOPS: u8 = 6;
 const SLEEP_GAP: Duration = Duration::from_secs(10);
 /// The name to look up. Each name server on the Internet knows the name.
 const LOOKUP_NAME: &str = "apple.com";
+
+/// The longest time that the kept results of a destination cover. The results of
+/// the name servers cover more time than the others.
+pub const LONGEST_WINDOW: Duration =
+    Duration::from_secs(INTERVAL.as_secs() * LOOKUP_ROUNDS * WINDOW as u64);
 
 /// What the monitor measures.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +110,7 @@ pub struct Path {
     pub stage: Stage,
     /// The address of the destination.
     pub address: IpAddr,
-    /// The results of the latest minute.
+    /// The results of the latest minutes.
     pub samples: Samples,
 }
 

@@ -217,9 +217,10 @@ pub(crate) fn measure(
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 
     use super::*;
+    use crate::testing::answers_itself;
 
     const V4: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
     const V6: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
@@ -233,17 +234,6 @@ mod tests {
             hops: None,
             interface: None,
         }
-    }
-
-    /// Returns whether this Mac answers echo requests. The stealth mode of the
-    /// firewall also hides this Mac from itself.
-    fn answers_itself() -> bool {
-        std::process::Command::new("/sbin/ping")
-            .args(["-c", "1", "-t", "1", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success()
     }
 
     #[test]
@@ -260,6 +250,39 @@ mod tests {
             [None; 4]
         };
         assert_eq!(sources, expected);
+    }
+
+    #[test]
+    fn receives_only_the_answers_to_its_own_requests() {
+        // The numbers of the messages in RFC 4443.
+        const REQUEST: u8 = 128;
+        const REPLY: u8 = 129;
+        // UDP delivers invented messages, so the firewall does not matter.
+        let socket = datagram_socket(Domain::IPV6, Protocol::UDP, None).unwrap();
+        let address = SocketAddr::new(V6, 0);
+        socket.bind(&address.into()).unwrap();
+        let target = socket.local_addr().unwrap().as_socket().unwrap();
+        let echo = EchoSocket {
+            socket,
+            identifier: 0x1234,
+            interface: 0,
+        };
+        let device = UdpSocket::bind(address).unwrap();
+        for (kind, identifier, sequence) in
+            [(REQUEST, 0x1234, 1), (REPLY, 0x4321, 2), (REPLY, 0x1234, 3)]
+        {
+            let id = EchoId {
+                identifier,
+                sequence,
+            };
+            let mut message = echo_request(V6, id);
+            message[0] = kind;
+            device.send_to(&message, target).unwrap();
+        }
+        let answer = echo.receive(Instant::now() + TIMEOUT).unwrap().unwrap();
+        assert_eq!((answer.source, answer.sequence), (V6, 3));
+        assert!(answer.is_reply);
+        assert!(echo.receive(Instant::now() + TIMEOUT).unwrap().is_none());
     }
 
     #[test]

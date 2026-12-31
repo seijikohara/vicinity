@@ -4,13 +4,15 @@
 //!
 //! - An echo request to each address. Even a device that ignores the request
 //!   must tell its hardware address, so it appears in the address table.
+//! - An echo request to all devices over IPv6. It also finds the devices without
+//!   an IPv4 address.
 //! - Bonjour and UPnP, which also return names, models, and services.
 //! - NetBIOS and the name server of the network, which return names.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Mutex, MutexGuard, PoisonError, mpsc},
     thread,
     time::{Duration, Instant},
@@ -18,7 +20,8 @@ use std::{
 
 use socket2::{Domain, Protocol, Socket};
 use vicinity_core::{
-    device::{Device, DeviceCollector, Observation},
+    MacAddress,
+    device::{Device, DeviceCollector, Neighbor, Observation},
     inventory::{Coverage, NetworkId},
     network::{Interface, LARGEST_SCAN, ScanRange},
     protocol::{
@@ -45,8 +48,11 @@ use crate::{
 const MESSAGES_PER_SECOND: u32 = 200;
 /// The same number for networks with a weak access point.
 const GENTLE_MESSAGES_PER_SECOND: u32 = 50;
-/// The number of requests to an address without a sign of a device.
+/// The number of requests to an address without an answer.
 const PASSES: usize = 2;
+/// The IPv6 address of all devices in the local network. Routers do not forward
+/// the messages.
+const ALL_NODES: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1);
 /// The time to wait for answers after the last request.
 const ANSWER_TIME: Duration = Duration::from_secs(1);
 /// The time for the questions and answers of Bonjour.
@@ -116,10 +122,11 @@ pub struct ScanResult {
 /// Finds the devices in `range` at the normal pace.
 ///
 /// The scan sends at most 200 messages in a second. It contacts only the devices
-/// in `range`. It also sends the questions of Bonjour and UPnP to all devices of
-/// the network, and asks the name server of the network for names. A scan of 254
-/// addresses takes about 7 seconds, and a scan of 1,022 addresses takes about 15
-/// seconds.
+/// in `range`. It also sends the questions of Bonjour and UPnP and an echo request
+/// over IPv6 to all devices of the network. It also asks each device that answers
+/// over IPv6, and each device without an IPv4 address in the address table. It
+/// asks the name server of the network for names. A scan of 254 addresses takes
+/// about 7 seconds, and a scan of 1,022 addresses takes about 15 seconds.
 ///
 /// A canceled scan returns the devices so far with [`Coverage::Canceled`].
 ///
@@ -222,6 +229,24 @@ enum Report {
 
 type Reports = mpsc::Sender<Report>;
 
+/// The addresses of the devices so far.
+#[derive(Debug, Default)]
+struct KnownAddresses {
+    all: BTreeSet<IpAddr>,
+    /// The addresses of the devices that answered. The address table of macOS
+    /// also contains devices without an answer.
+    answered: BTreeSet<IpAddr>,
+}
+
+impl KnownAddresses {
+    fn add(&mut self, device: &Device) {
+        self.all.extend(&device.addresses);
+        if device.has_answered {
+            self.answered.extend(&device.addresses);
+        }
+    }
+}
+
 /// Sends a report. The receiver lives until all threads end.
 fn report(reports: &Reports, report: Report) {
     _ = reports.send(report);
@@ -250,7 +275,7 @@ impl Scan<'_> {
 
         let mut collector = DeviceCollector::default();
         // The threads read which addresses belong to a device.
-        let known = Mutex::new(BTreeSet::new());
+        let known = Mutex::new(KnownAddresses::default());
         let (sender, receiver) = mpsc::channel();
         let result = thread::scope(|scope| {
             let known = &known;
@@ -271,7 +296,7 @@ impl Scan<'_> {
                         let Some(device) = collector.observe(observation) else {
                             continue;
                         };
-                        lock(known).extend(device.addresses.iter().copied());
+                        lock(known).add(device);
                     }
                 }
                 if last_report.is_none_or(|last: Instant| last.elapsed() >= REPORT_INTERVAL) {
@@ -331,18 +356,19 @@ impl Scan<'_> {
     }
 
     /// Runs all methods. The function ends after all threads.
-    fn work(&self, reports: &Reports, known: &Mutex<BTreeSet<IpAddr>>) -> Result<(), Error> {
+    fn work(&self, reports: &Reports, known: &Mutex<KnownAddresses>) -> Result<(), Error> {
         self.report_this_mac(reports);
         self.report_neighbors(reports)?;
         thread::scope(|scope| {
             let bonjour = scope.spawn(|| self.ask_bonjour(reports));
             let upnp = scope.spawn(|| self.ask_upnp(reports));
+            scope.spawn(|| self.ask_ipv6(reports));
             let echo = EchoSocket::open(self.range.first().into(), Some(self.interface.index))?;
             self.sweep(&echo, reports, known)?;
             self.report_neighbors(reports)?;
             report(reports, Report::Progress(SWEEP_SHARE));
 
-            let mut addresses = addresses_to_name(&lock(known));
+            let mut addresses = addresses_to_name(&lock(known).all);
             addresses.retain(|address| !self.interface.is_own_address(*address));
             thread::scope(|scope| {
                 scope.spawn(|| self.ask_name_server(&addresses, reports));
@@ -416,7 +442,7 @@ impl Scan<'_> {
         &self,
         echo: &dyn Echo,
         reports: &Reports,
-        known: &Mutex<BTreeSet<IpAddr>>,
+        known: &Mutex<KnownAddresses>,
     ) -> Result<(), Error> {
         let addresses: Vec<Ipv4Addr> = self
             .range
@@ -462,7 +488,7 @@ impl Scan<'_> {
         addresses: &[Ipv4Addr],
         sent: &Mutex<Vec<Option<Instant>>>,
         answered: &Mutex<HashSet<usize>>,
-        known: &Mutex<BTreeSet<IpAddr>>,
+        known: &Mutex<KnownAddresses>,
         reports: &Reports,
     ) -> Result<(), Error> {
         for pass in 0..PASSES {
@@ -470,17 +496,18 @@ impl Scan<'_> {
                 self.report_neighbors(reports)?;
             }
             for (index, address) in addresses.iter().enumerate() {
-                let is_known = pass > 0
+                // One lost request must not make a device look silent.
+                let has_answered = pass > 0
                     && (lock(answered).contains(&index)
-                        || lock(known).contains(&IpAddr::from(*address)));
-                let Some(sequence) = u16::try_from(index).ok().filter(|_| !is_known) else {
+                        || lock(known).answered.contains(&IpAddr::from(*address)));
+                let Some(sequence) = u16::try_from(index).ok().filter(|_| !has_answered) else {
                     continue;
                 };
                 if !self.may_send() {
                     return Ok(());
                 }
                 lock(sent)[index] = Some(Instant::now());
-                if let Err(error) = echo.send(*address, sequence)
+                if let Err(error) = echo.send((*address).into(), sequence)
                     && !is_usual_send_error(&error)
                 {
                     return Err(error.into());
@@ -492,6 +519,157 @@ impl Scan<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Finds the devices that answer over IPv6. A network has too many IPv6
+    /// addresses to ask each one, so the scan asks all devices at once. It then
+    /// asks the known devices without an IPv4 address.
+    ///
+    /// The function reports only devices with a known hardware address. Without
+    /// the hardware address, a known device could appear as a second device.
+    fn ask_ipv6(&self, reports: &Reports) {
+        if self.interface.ipv6.is_empty() {
+            return;
+        }
+        let find = || {
+            let echo = EchoSocket::open(ALL_NODES.into(), Some(self.interface.index))?;
+            let answers = self.find_over_ipv6(&echo, || neighbors(self.interface.index))?;
+            Ok::<_, io::Error>(ipv6_devices(&answers, &neighbors(self.interface.index)?))
+        };
+        match find() {
+            Ok(devices) => devices
+                .into_iter()
+                .for_each(|device| report(reports, Report::Found(device))),
+            // The network can block IPv6. The other methods still work.
+            Err(error) => log::info!("the IPv6 devices are not available: {error}"),
+        }
+    }
+
+    /// Asks all devices at once, and then each known device. `table` returns the
+    /// address table of macOS.
+    fn find_over_ipv6(
+        &self,
+        echo: &dyn Echo,
+        table: impl Fn() -> io::Result<Vec<Neighbor>>,
+    ) -> io::Result<Ipv6Answers> {
+        // The position of a request is its number.
+        let requests = Mutex::new(Vec::new());
+        let answers = Mutex::new(BTreeMap::new());
+        let deadline = Mutex::new(None);
+        // Returns whether macOS sent the request.
+        let ask = |destination: Ipv6Addr| {
+            if !self.may_send() {
+                return Ok(false);
+            }
+            let sequence = {
+                let mut requests = lock(&requests);
+                requests.push((destination, Instant::now()));
+                // The limit for the answers also limits the requests.
+                u16::try_from(requests.len() - 1).unwrap_or(u16::MAX)
+            };
+            match echo.send(destination.into(), sequence) {
+                Ok(()) => Ok(true),
+                Err(error) if is_usual_send_error(&error) => Ok(false),
+                Err(error) => Err(error),
+            }
+        };
+        let asked = thread::scope(|scope| {
+            scope.spawn(|| {
+                while self.is_waiting(&deadline) {
+                    let Ok(answer) = echo.receive(Instant::now() + POLL_INTERVAL) else {
+                        break;
+                    };
+                    let Some((IpAddr::V6(source), sequence, at)) = answer else {
+                        continue;
+                    };
+                    let request = lock(&requests).get(usize::from(sequence)).copied();
+                    if let Some((destination, start)) = request
+                        && (destination == source || destination == ALL_NODES)
+                        && self.interface.contains(source.into())
+                        && !self.interface.is_own_address(source.into())
+                    {
+                        let mut answers = lock(&answers);
+                        let is_known = answers.contains_key(&source);
+                        // Messages to all devices wait at the access point, so
+                        // the time of a direct answer is more exact.
+                        let is_better = destination == source || !is_known;
+                        if is_better && (is_known || answers.len() < LARGEST_SCAN as usize) {
+                            answers.insert(source, at.saturating_duration_since(start));
+                        }
+                    }
+                }
+            });
+            let result = (|| {
+                for _ in 0..PASSES {
+                    ask(ALL_NODES)?;
+                    self.pause(ANSWER_TIME);
+                }
+                // macOS must find the hardware address before it sends a direct
+                // request. The address table then contains the device.
+                let sources: Vec<_> = lock(&answers).keys().copied().collect();
+                for source in &sources {
+                    ask(*source)?;
+                }
+
+                // Some devices ignore only the requests to all devices.
+                let mut silent = self.ipv6_only_devices(&table()?);
+                let has_answered = |address: &Ipv6Addr| lock(&answers).contains_key(address);
+                silent.retain(|(address, _)| !has_answered(address));
+                silent.truncate((LARGEST_SCAN as usize).saturating_sub(sources.len()));
+                let mut asked = BTreeMap::new();
+                for pass in 0..PASSES {
+                    if pass > 0 && !silent.is_empty() {
+                        self.pause(ANSWER_TIME);
+                        silent.retain(|(address, _)| !has_answered(address));
+                    }
+                    for (address, mac) in &silent {
+                        match ask(*address) {
+                            Ok(true) => _ = asked.insert(*address, *mac),
+                            Ok(false) => {}
+                            // The answers of the other devices stay valid.
+                            Err(error) => log::info!("a device is not available: {error}"),
+                        }
+                    }
+                }
+                Ok::<_, io::Error>(asked)
+            })();
+            *lock(&deadline) = Some(Instant::now() + ANSWER_TIME);
+            result
+        })?;
+        Ok(Ipv6Answers {
+            latencies: answers.into_inner().unwrap_or_else(PoisonError::into_inner),
+            asked,
+        })
+    }
+
+    /// Returns the IPv6 addresses of the devices in `table` without an IPv4
+    /// address. The scan asks the other devices over IPv4.
+    fn ipv6_only_devices(&self, table: &[Neighbor]) -> Vec<(Ipv6Addr, MacAddress)> {
+        let devices = table.iter().filter(|neighbor| {
+            neighbor.mac.is_device()
+                && self.interface.contains(neighbor.address)
+                && !self.interface.is_own_address(neighbor.address)
+        });
+        let have_ipv4: HashSet<_> = devices
+            .clone()
+            .filter(|neighbor| neighbor.address.is_ipv4())
+            .map(|neighbor| neighbor.mac)
+            .collect();
+        devices
+            .filter(|neighbor| !have_ipv4.contains(&neighbor.mac))
+            .filter_map(|neighbor| match neighbor.address {
+                IpAddr::V4(_) => None,
+                IpAddr::V6(address) => Some((address, neighbor.mac)),
+            })
+            .collect()
+    }
+
+    /// Waits for `duration` or until the user cancels the scan.
+    fn pause(&self, duration: Duration) {
+        let end = Instant::now() + duration;
+        while !self.control.is_canceled() && Instant::now() < end {
+            thread::sleep(POLL_INTERVAL.min(end.saturating_duration_since(Instant::now())));
+        }
     }
 
     /// Asks all devices for their Bonjour services.
@@ -809,6 +987,45 @@ fn addresses_to_name(known: &BTreeSet<IpAddr>) -> Vec<IpAddr> {
     addresses.take(LARGEST_SCAN as usize).collect()
 }
 
+/// The result of the requests over IPv6.
+#[derive(Debug, Default)]
+struct Ipv6Answers {
+    /// The time until the answer of each address.
+    latencies: BTreeMap<Ipv6Addr, Duration>,
+    /// The devices of the address table that got a request of their own.
+    asked: BTreeMap<Ipv6Addr, MacAddress>,
+}
+
+/// Combines the answers over IPv6 with the hardware addresses in `table`, and
+/// skips the answers without a hardware address.
+fn ipv6_devices(answers: &Ipv6Answers, table: &[Neighbor]) -> Vec<Observation> {
+    let devices = table.iter().filter_map(|neighbor| {
+        let IpAddr::V6(address) = neighbor.address else {
+            return None;
+        };
+        let latency = *answers.latencies.get(&address)?;
+        Some([
+            Observation::Neighbor(*neighbor),
+            Observation::Echo {
+                address: neighbor.address,
+                latency,
+            },
+        ])
+    });
+    // The entry of a device can disappear from the table after the request.
+    let asked = answers.asked.iter().flat_map(|(address, mac)| {
+        let (address, mac) = (*address, *mac);
+        [
+            Observation::Neighbor(Neighbor {
+                address: address.into(),
+                mac,
+            }),
+            Observation::AskedOverIpv6(address),
+        ]
+    });
+    devices.flatten().chain(asked).collect()
+}
+
 /// Returns whether the error describes one device or a full queue. The scan
 /// continues in this case.
 fn is_usual_send_error(error: &io::Error) -> bool {
@@ -820,14 +1037,14 @@ fn is_usual_send_error(error: &io::Error) -> bool {
 
 /// Sends echo requests to many addresses. Tests replace the network.
 trait Echo: Sync {
-    fn send(&self, address: Ipv4Addr, sequence: u16) -> io::Result<()>;
+    fn send(&self, address: IpAddr, sequence: u16) -> io::Result<()>;
     /// Returns the source, the number of the request, and the time.
     fn receive(&self, deadline: Instant) -> io::Result<Option<(IpAddr, u16, Instant)>>;
 }
 
 impl Echo for EchoSocket {
-    fn send(&self, address: Ipv4Addr, sequence: u16) -> io::Result<()> {
-        Self::send(self, address.into(), sequence, None)
+    fn send(&self, address: IpAddr, sequence: u16) -> io::Result<()> {
+        Self::send(self, address, sequence, None)
     }
 
     fn receive(&self, deadline: Instant) -> io::Result<Option<(IpAddr, u16, Instant)>> {
@@ -840,14 +1057,14 @@ impl Echo for EchoSocket {
 mod tests {
     use std::{
         io::{Read as _, Write as _},
-        net::{Ipv6Addr, TcpListener, UdpSocket},
+        net::{TcpListener, UdpSocket},
         sync::{
             Arc, Condvar,
             atomic::{AtomicUsize, Ordering},
         },
     };
 
-    use vicinity_core::network::Ipv4Network;
+    use vicinity_core::network::{Ipv4Network, Ipv6Network};
 
     use super::*;
     use crate::testing::loopback;
@@ -857,7 +1074,16 @@ mod tests {
         /// The last parts of the addresses that answer, with the number of the
         /// request that they answer first.
         devices: Vec<(u8, usize)>,
-        requests: Mutex<Vec<(Ipv4Addr, Instant)>>,
+        /// The addresses that answer a request to all devices over IPv6.
+        ipv6_devices: Vec<Ipv6Addr>,
+        /// The number of the direct request that an IPv6 address answers first.
+        /// The other addresses answer the first request.
+        late_ipv6_devices: BTreeMap<Ipv6Addr, usize>,
+        /// macOS does not send requests to these addresses.
+        unreachable: Vec<Ipv6Addr>,
+        /// The address that answers the direct requests to all other devices.
+        impostor: Option<Ipv6Addr>,
+        requests: Mutex<Vec<(IpAddr, Instant)>>,
         answers: Mutex<Vec<(IpAddr, u16, Instant)>>,
         has_answer: Condvar,
         error: Option<i32>,
@@ -867,6 +1093,10 @@ mod tests {
         fn new(devices: &[(u8, usize)]) -> Self {
             Self {
                 devices: devices.to_vec(),
+                ipv6_devices: Vec::new(),
+                late_ipv6_devices: BTreeMap::new(),
+                unreachable: Vec::new(),
+                impostor: None,
                 requests: Mutex::default(),
                 answers: Mutex::default(),
                 has_answer: Condvar::new(),
@@ -875,8 +1105,11 @@ mod tests {
         }
 
         fn requests_to(&self, last: u8) -> usize {
+            self.count_requests([192, 0, 2, last].into())
+        }
+
+        fn count_requests(&self, address: IpAddr) -> usize {
             let requests = lock(&self.requests);
-            let address = Ipv4Addr::new(192, 0, 2, last);
             requests
                 .iter()
                 .filter(|(other, _)| *other == address)
@@ -885,14 +1118,32 @@ mod tests {
     }
 
     impl Echo for FakeNetwork {
-        fn send(&self, address: Ipv4Addr, sequence: u16) -> io::Result<()> {
+        fn send(&self, address: IpAddr, sequence: u16) -> io::Result<()> {
             lock(&self.requests).push((address, Instant::now()));
-            let last = address.octets()[3];
-            let count = self.requests_to(last);
-            if self.devices.contains(&(last, count)) {
-                lock(&self.answers).push((address.into(), sequence, Instant::now()));
-                self.has_answer.notify_all();
-            }
+            let sources: Vec<IpAddr> = match address {
+                IpAddr::V4(address) => {
+                    let last = address.octets()[3];
+                    let answers = self.devices.contains(&(last, self.requests_to(last)));
+                    answers.then_some(address.into()).into_iter().collect()
+                }
+                IpAddr::V6(ALL_NODES) => {
+                    self.ipv6_devices.iter().copied().map(IpAddr::V6).collect()
+                }
+                IpAddr::V6(target) if self.unreachable.contains(&target) => {
+                    return Err(io::Error::from_raw_os_error(libc::EHOSTUNREACH));
+                }
+                IpAddr::V6(target) => {
+                    let first = self.late_ipv6_devices.get(&target).copied().unwrap_or(1);
+                    let source = self.impostor.map_or(address, IpAddr::V6);
+                    let answers = self.count_requests(address) >= first;
+                    answers.then_some(source).into_iter().collect()
+                }
+            };
+            let answers = sources
+                .into_iter()
+                .map(|source| (source, sequence, Instant::now()));
+            lock(&self.answers).extend(answers);
+            self.has_answer.notify_all();
             self.error
                 .map_or(Ok(()), |error| Err(io::Error::from_raw_os_error(error)))
         }
@@ -918,6 +1169,15 @@ mod tests {
     }
 
     fn sweep(network: &FakeNetwork, last: u8, control: &Control) -> Result<Vec<IpAddr>, Error> {
+        sweep_with(network, last, control, KnownAddresses::default())
+    }
+
+    fn sweep_with(
+        network: &FakeNetwork,
+        last: u8,
+        control: &Control,
+        known: KnownAddresses,
+    ) -> Result<Vec<IpAddr>, Error> {
         let interface = documentation_interface();
         let range = ScanRange::new(
             interface.ipv4[0],
@@ -933,7 +1193,7 @@ mod tests {
             pacer: Pacer::new(MESSAGES_PER_SECOND),
         };
         let (sender, receiver) = mpsc::channel();
-        scan.sweep(network, &sender, &Mutex::default())?;
+        scan.sweep(network, &sender, &Mutex::new(known))?;
         drop(sender);
         Ok(receiver
             .into_iter()
@@ -954,6 +1214,39 @@ mod tests {
         let counts: Vec<_> = (0..=8).map(|last| network.requests_to(last)).collect();
         // The address .5 belongs to this Mac.
         assert_eq!(counts, [0, 2, 1, 2, 2, 0, 2, 0, 0]);
+    }
+
+    #[test]
+    fn repeats_the_request_for_a_device_that_only_the_address_table_contains() {
+        let address = |last: u8| IpAddr::from([192, 0, 2, last]);
+        let mut collector = DeviceCollector::default();
+        for last in [1, 2, 3] {
+            let mac = MacAddress::new([0x00, 0x03, 0x93, 0, 0, last]);
+            let address = address(last);
+            collector.observe(Observation::Neighbor(Neighbor { address, mac }));
+        }
+        // The device .2 answered with another method.
+        collector.observe(Observation::NetBios {
+            address: address(2),
+            status: netbios::NodeStatus {
+                name: "STUDIO".into(),
+                group: None,
+                mac: None,
+                is_file_server: false,
+            },
+        });
+        let mut known = KnownAddresses::default();
+        collector
+            .devices()
+            .iter()
+            .for_each(|device| known.add(device));
+
+        // The first request to the device .1 is lost.
+        let network = FakeNetwork::new(&[(1, 2)]);
+        let found = sweep_with(&network, 4, &Control::default(), known).unwrap();
+        assert_eq!(found, [address(1)]);
+        let counts = [1, 2, 3, 4].map(|last| network.requests_to(last));
+        assert_eq!(counts, [2, 1, 2, 2]);
     }
 
     #[test]
@@ -999,6 +1292,231 @@ mod tests {
         assert!(matches!(result, Err(Error::Io(_))));
         network.error = Some(libc::EHOSTDOWN);
         assert!(sweep(&network, 6, &Control::default()).is_ok());
+    }
+
+    /// Returns the loopback interface with `address` as the address of this Mac.
+    fn ipv6_loopback(address: &str) -> Interface {
+        Interface {
+            ipv6: vec![Ipv6Network::new(address.parse().unwrap(), 64).unwrap()],
+            ..loopback()
+        }
+    }
+
+    fn find_over_ipv6(
+        interface: &Interface,
+        echo: &dyn Echo,
+        control: &Control,
+    ) -> io::Result<Vec<Ipv6Addr>> {
+        let answers = find_with_table(interface, echo, control, &[])?;
+        Ok(answers.latencies.into_keys().collect())
+    }
+
+    fn find_with_table(
+        interface: &Interface,
+        echo: &dyn Echo,
+        control: &Control,
+        table: &[Neighbor],
+    ) -> io::Result<Ipv6Answers> {
+        let scan = Scan {
+            interface,
+            range: interface.ipv4[0].default_range(),
+            control,
+            endpoints: Endpoints::default(),
+            pacer: Pacer::new(MESSAGES_PER_SECOND),
+        };
+        scan.find_over_ipv6(echo, || Ok(table.to_vec()))
+    }
+
+    #[test]
+    fn asks_each_device_that_answers_over_ipv6() {
+        let address = |text: &str| text.parse::<Ipv6Addr>().unwrap();
+        let mut network = FakeNetwork::new(&[]);
+        // The first address belongs to this Mac, and the last one is outside the
+        // local network.
+        network.ipv6_devices = ["fe80::9", "fe80::1", "fe80::2", "2001:db8::1"]
+            .map(address)
+            .to_vec();
+        let interface = ipv6_loopback("fe80::9");
+        let found = find_over_ipv6(&interface, &network, &Control::default()).unwrap();
+        assert_eq!(found, ["fe80::1", "fe80::2"].map(address));
+        let requests: Vec<_> = lock(&network.requests)
+            .iter()
+            .map(|(address, _)| *address)
+            .collect();
+        let expected = ["ff02::1", "ff02::1", "fe80::1", "fe80::2"];
+        assert_eq!(requests, expected.map(|text| IpAddr::V6(address(text))));
+    }
+
+    #[test]
+    fn asks_the_devices_of_the_address_table_without_an_ipv4_address() {
+        let ipv6 = |last: u16| Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, last);
+        let mac = |last| MacAddress::new([0x00, 0x03, 0x93, 0, 0, last]);
+        let neighbor = |address: IpAddr, last| Neighbor {
+            address,
+            mac: mac(last),
+        };
+        let outside: Ipv6Addr = "2001:db8::1".parse().unwrap();
+        let table = [
+            neighbor(ipv6(1).into(), 1),
+            neighbor(ipv6(2).into(), 2),
+            neighbor(ipv6(3).into(), 3),
+            neighbor(ipv6(4).into(), 4),
+            // The scan asks the device over IPv4.
+            neighbor(ipv6(5).into(), 5),
+            neighbor([127, 0, 0, 5].into(), 5),
+            // The address of this Mac, and an address outside the network.
+            neighbor(ipv6(9).into(), 9),
+            neighbor(outside.into(), 10),
+        ];
+        // No device answers the request to all devices.
+        let mut network = FakeNetwork::new(&[]);
+        network.late_ipv6_devices = BTreeMap::from([(ipv6(2), 2), (ipv6(3), usize::MAX)]);
+        network.unreachable = vec![ipv6(4)];
+        let interface = ipv6_loopback("fe80::9");
+        let answers = find_with_table(&interface, &network, &Control::default(), &table).unwrap();
+        let found: Vec<_> = answers.latencies.keys().copied().collect();
+        assert_eq!(found, [ipv6(1), ipv6(2)]);
+        let counts = [1, 2, 3, 4, 5, 9].map(|last| network.count_requests(ipv6(last).into()));
+        assert_eq!(counts, [1, 2, 2, 2, 0, 0]);
+        assert_eq!(network.count_requests(outside.into()), 0);
+
+        // The entry of the silent device disappeared from the table.
+        let mut collector = DeviceCollector::default();
+        for observation in ipv6_devices(&answers, &table[..2]) {
+            collector.observe(observation);
+        }
+        let devices = collector.devices();
+        let states: Vec<_> = devices
+            .iter()
+            .map(|device| (device.mac, device.has_answered, device.is_asked_over_ipv6))
+            .collect();
+        // The scan did not ask the unreachable device.
+        assert_eq!(
+            states,
+            [
+                (Some(mac(1)), true, true),
+                (Some(mac(2)), true, true),
+                (Some(mac(3)), false, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn limits_the_requests_to_the_devices_of_the_address_table() {
+        let first = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 1, 0).to_bits();
+        let table: Vec<_> = (0..2 * u128::from(LARGEST_SCAN))
+            .map(|index| Neighbor {
+                address: Ipv6Addr::from_bits(first + index).into(),
+                mac: MacAddress::new([0x00, 0x03, 0x93, 0, 0, 1]),
+            })
+            .collect();
+        let network = FakeNetwork::new(&[]);
+        let interface = ipv6_loopback("fe80::9");
+        let answers = find_with_table(&interface, &network, &Control::default(), &table).unwrap();
+        assert_eq!(answers.asked.len(), LARGEST_SCAN as usize);
+        // The first requests go to all devices.
+        let count = lock(&network.requests).len();
+        assert_eq!(count, PASSES + LARGEST_SCAN as usize);
+    }
+
+    #[test]
+    fn ignores_endless_answers_over_ipv6() {
+        let mut network = FakeNetwork::new(&[]);
+        let addresses = (1..=2 * LARGEST_SCAN).map(|last| 0xfe80_u128 << 112 | u128::from(last));
+        network.ipv6_devices = addresses.map(Ipv6Addr::from_bits).collect();
+        let interface = ipv6_loopback("fe80::ffff:9");
+        let control = Control::default();
+        let count = thread::scope(|scope| {
+            let result = scope.spawn(|| find_over_ipv6(&interface, &network, &control));
+            // The scan does not have to ask all invented devices.
+            thread::sleep(ANSWER_TIME * 2);
+            control.cancel();
+            result.join().unwrap().unwrap().len()
+        });
+        assert_eq!(count, LARGEST_SCAN as usize);
+    }
+
+    #[test]
+    fn asks_all_devices_of_the_loopback_interface_over_ipv6() {
+        // The loopback interface always has the address fe80::1. This Mac has
+        // another address here, so fe80::1 counts as another device.
+        let interface = ipv6_loopback("fe80::9");
+        let echo = EchoSocket::open(ALL_NODES.into(), Some(interface.index)).unwrap();
+        let found = find_over_ipv6(&interface, &echo, &Control::default()).unwrap();
+        // The settings of the firewall decide whether this Mac answers. The tests
+        // of the socket check the answers with invented messages.
+        let device: Ipv6Addr = "fe80::1".parse().unwrap();
+        assert!(found.iter().all(|address| *address == device), "{found:?}");
+    }
+
+    #[test]
+    fn refuses_the_answer_of_another_device_over_ipv6() {
+        let address = |text: &str| text.parse::<Ipv6Addr>().unwrap();
+        let (device, impostor) = (address("fe80::1"), address("fe80::66"));
+        let mut network = FakeNetwork::new(&[]);
+        network.impostor = Some(impostor);
+        let table = [Neighbor {
+            address: device.into(),
+            mac: MacAddress::new([0x00, 0x03, 0x93, 0, 0, 1]),
+        }];
+        let interface = ipv6_loopback("fe80::9");
+        let answers = find_with_table(&interface, &network, &Control::default(), &table).unwrap();
+        // The device itself gave no answer, so the scan asked it again.
+        assert_eq!(network.count_requests(device.into()), PASSES);
+        assert_eq!(answers.latencies, BTreeMap::new());
+    }
+
+    #[test]
+    fn a_canceled_scan_asks_nobody_over_ipv6() {
+        let control = Control::default();
+        control.cancel();
+        let network = FakeNetwork::new(&[]);
+        let start = Instant::now();
+        let found = find_over_ipv6(&ipv6_loopback("fe80::9"), &network, &control);
+        assert!(found.unwrap().is_empty());
+        assert!(start.elapsed() < ANSWER_TIME);
+        assert!(lock(&network.requests).is_empty());
+    }
+
+    #[test]
+    fn joins_ipv6_addresses_by_the_hardware_address() {
+        let mac = |last| MacAddress::new([0x00, 0x03, 0x93, 0, 0, last]);
+        let ipv6 = |last: u16| Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, last);
+        let ipv4 = IpAddr::from([192, 0, 2, 8]);
+        let neighbor = |address, last| Neighbor {
+            address,
+            mac: mac(last),
+        };
+        let table = [
+            neighbor(ipv4, 1),
+            neighbor(ipv6(1).into(), 1),
+            neighbor(ipv6(2).into(), 2),
+            neighbor(ipv6(4).into(), 4),
+        ];
+        // The table does not contain the hardware address of the third device.
+        let latencies = [1, 2, 3].map(|last| (ipv6(last), Duration::from_millis(last.into())));
+        let answers = Ipv6Answers {
+            latencies: latencies.into(),
+            asked: BTreeMap::new(),
+        };
+        let mut collector = DeviceCollector::default();
+        collector.observe(Observation::Neighbor(table[0]));
+        for observation in ipv6_devices(&answers, &table) {
+            collector.observe(observation);
+        }
+        let devices = collector.devices();
+        let found: Vec<_> = devices
+            .iter()
+            .map(|device| (device.addresses.clone(), device.mac, device.latency))
+            .collect();
+        let time = |milliseconds| Some(Duration::from_millis(milliseconds));
+        assert_eq!(
+            found,
+            [
+                (vec![ipv4, ipv6(1).into()], Some(mac(1)), time(1)),
+                (vec![ipv6(2).into()], Some(mac(2)), time(2)),
+            ]
+        );
     }
 
     /// Answers the questions of a scan on the loopback interface.
