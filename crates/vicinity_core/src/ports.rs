@@ -124,20 +124,35 @@ impl PortScope {
     ///
     /// Returns an explanation if `own` is not valid. See [`parse_ports`].
     pub fn numbers(self, own: &str) -> Result<Vec<u16>, String> {
-        let mut numbers: Vec<u16> = match self {
-            Self::Common => COMMON_PORTS.iter().map(|port| port.number).collect(),
-            Self::WellKnown => (1..=LAST_WELL_KNOWN_PORT).collect(),
-            Self::All => (1..=u16::MAX).collect(),
-            Self::Own => parse_ports(own)?.into_iter().flatten().collect(),
+        // A long text can repeat the same large range. The table keeps the memory
+        // independent of the text.
+        let mut is_selected = vec![false; PORTS];
+        let mut select = |ports: RangeInclusive<u16>| {
+            is_selected[usize::from(*ports.start())..=usize::from(*ports.end())].fill(true);
         };
-        let is_common =
-            |number: &u16| COMMON_PORTS.binary_search_by_key(number, |port| port.number);
-        numbers.sort_unstable_by_key(|number| (is_common(number).is_err(), *number));
-        numbers.dedup();
-        Ok(numbers)
+        match self {
+            Self::Common => COMMON_PORTS
+                .iter()
+                .for_each(|port| select(port.number..=port.number)),
+            Self::WellKnown => select(1..=LAST_WELL_KNOWN_PORT),
+            Self::All => select(1..=u16::MAX),
+            Self::Own => parse_ports(own)?.into_iter().for_each(select),
+        }
+        let is_common = |number: &u16| {
+            let index = COMMON_PORTS.binary_search_by_key(number, |port| port.number);
+            index.is_ok()
+        };
+        let common = COMMON_PORTS.iter().map(|port| port.number);
+        let others = (1..=u16::MAX).filter(|number| !is_common(number));
+        Ok(common
+            .chain(others)
+            .filter(|number| is_selected[usize::from(*number)])
+            .collect())
     }
 }
 
+/// The number of all port numbers, with the invalid number 0.
+const PORTS: usize = 1 << u16::BITS;
 /// The last port that the IANA reserves for services of the system.
 const LAST_WELL_KNOWN_PORT: u16 = 1_023;
 
@@ -404,6 +419,14 @@ mod tests {
         let own = numbers(PortScope::Own);
         assert_eq!(own[..5], [20, 21, 22, 80, 1]);
         assert_eq!(own.len(), 24);
+    }
+
+    #[test]
+    fn repeated_ranges_need_no_more_memory() {
+        let text = "1-65535 ".repeat(200);
+        let numbers = PortScope::Own.numbers(&text).unwrap();
+        assert_eq!(numbers.len(), PORTS - 1);
+        assert!(numbers.capacity() <= PORTS * 2, "{}", numbers.capacity());
     }
 
     #[test]

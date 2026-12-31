@@ -363,8 +363,9 @@ fn title(response: &Response) -> Option<String> {
     let start = start + lowercase[start..].find('>')? + 1;
     let end = lowercase[start..].find("</title")?;
     let title = &page[start..start + end];
-    let end = title.char_indices().nth(LONGEST_TITLE);
-    clean(&decode_entities(&title[..end.map_or(title.len(), |(end, _)| end)]))
+    let rest = title.char_indices().nth(LONGEST_TITLE);
+    let end = rest.map_or(title.len(), |(index, _)| index);
+    clean(&decode_entities(&title[..end]))
 }
 
 /// Converts a page to text. Old devices use other encodings than UTF-8.
