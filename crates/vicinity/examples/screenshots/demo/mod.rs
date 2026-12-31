@@ -44,7 +44,7 @@ use vicinity_macos::{
 mod devices;
 mod interfaces;
 
-pub use devices::{devices, inventory, new_devices, present_devices};
+pub use devices::{devices, file_server, inventory, new_devices, present_devices};
 pub use interfaces::{interface_configuration, interface_reading, problem_reading};
 
 /// The time that the monitor covers with one result in each second.

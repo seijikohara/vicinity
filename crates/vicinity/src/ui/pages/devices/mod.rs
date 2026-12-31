@@ -577,7 +577,7 @@ impl Render for DevicesPage {
         let sidebar = if Settings::get(cx).hides_sidebar {
             0.
         } else {
-            sidebar::WIDTH
+            f32::from(sidebar::width(window))
         };
         self.width = f32::from(window.viewport_size().width) - sidebar;
         let model = self.model.read(cx);

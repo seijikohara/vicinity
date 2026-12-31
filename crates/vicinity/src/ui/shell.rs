@@ -315,7 +315,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let content = v_flex()
             .id("window")
@@ -332,7 +332,9 @@ impl Render for Shell {
                 .items_stretch()
                 .flex_1()
                 .min_h_0()
-                .when(shows_sidebar, |this| this.child(self.render_sidebar(cx)))
+                .when(shows_sidebar, |this| {
+                    this.child(self.render_sidebar(window, cx))
+                })
                 .child(div().flex_1().min_w_0().h_full().child(self.view())),
         )
     }

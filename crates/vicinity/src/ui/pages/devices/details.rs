@@ -4,7 +4,7 @@ use std::net::IpAddr;
 
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _,
@@ -18,7 +18,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px, relative, rems,
 };
 use jiff::Timestamp;
 use vicinity_core::{
@@ -46,11 +46,12 @@ use crate::{
 /// The number of changes that the history shows.
 const HISTORY: usize = 20;
 /// The width of the numbers in the list of the open ports.
-const PORT_WIDTH: f32 = 48.;
+const PORT_WIDTH: Rems = rems(3.);
 /// Explains what the identification sends.
-const IDENTIFICATION: &str = "“Identify services” sends one request, “GET /”, to each open port of \
-                              this device, and reads the answer. The request contains no names \
-                              and no passwords.";
+const IDENTIFICATION: &str = "“Identify services” connects to each open port of this device. A \
+                              service that sends nothing gets a request for its start page, \
+                              “GET /”. Some ports get a second connection, with or without \
+                              encryption. The requests contain no names and no passwords.";
 /// Explains the state “No answer”.
 const NO_ANSWER: &str = "The device did not answer the latest scan. Only the address table of \
                          macOS contains it, for up to 20 minutes after the device left. A device \
@@ -720,19 +721,30 @@ fn render_port(
             .into_any_element()
     });
     let row = h_flex()
-        .min_h(px(28.))
+        .items_start()
         .gap_2()
         .text_size(BODY)
+        .line_height(px(28.))
         .child(
             div()
                 .flex_none()
-                .w(px(PORT_WIDTH))
+                .w(PORT_WIDTH)
                 .font_features(tabular())
                 .text_color(cx.theme().muted_foreground)
                 .child(port.number.to_string()),
         )
-        .child(div().flex_1().min_w_0().truncate().children(port.service))
-        .children(open);
+        .child(
+            // With a large text, the button needs a line of its own.
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(28.))
+                .flex_wrap()
+                .justify_between()
+                .gap_x_2()
+                .children(port.service)
+                .children(open),
+        );
     v_flex()
         .id(("port", usize::from(port.number)))
         .test_support()
@@ -742,7 +754,7 @@ fn render_port(
         .when(!lines.is_empty(), |this| {
             this.child(
                 v_flex()
-                    .pl(px(PORT_WIDTH))
+                    .pl(PORT_WIDTH)
                     .ml_2()
                     .pb_1()
                     .children(lines.into_iter().map(|line| explanation(line, cx))),

@@ -49,6 +49,8 @@ const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
 /// Shows the entire page of the diagnosis.
 const TALL_WINDOW: Size<Pixels> = size(px(1_280.), px(1_260.));
 const SMALL_WINDOW: Size<Pixels> = size(px(960.), px(600.));
+/// Shows all details of a device in the smallest width.
+const NARROW_WINDOW: Size<Pixels> = size(px(960.), px(2_300.));
 
 /// Changes the window before the picture.
 type Act = fn(&mut Stage<'_>) -> Result<()>;
@@ -88,6 +90,11 @@ impl Scene {
 
     const fn small(mut self) -> Self {
         self.size = SMALL_WINDOW;
+        self
+    }
+
+    const fn narrow(mut self) -> Self {
+        self.size = NARROW_WINDOW;
         self
     }
 
@@ -181,6 +188,13 @@ const DOCUMENTED: &[Scene] = &[
         stage.press("cmd-r")?;
         stage.press(FOURTH)
     }),
+    Scene::new("devices-services", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.press("cmd-r")?;
+        stage.press("down down down down down")?;
+        stage.click(1_010., 290.)?;
+        stage.click(1_010., 505.)
+    }),
     Scene::new("wifi", Story::Good, |stage| stage.show(Page::Wifi)),
     Scene::new("interfaces", Story::Interfaces, |stage| {
         stage.show(Page::Interfaces)?;
@@ -205,13 +219,25 @@ const OTHER: &[Scene] = &[
         stage.press("down down down down down")?;
         stage.click(1_010., 290.)
     }),
-    Scene::new("other-devices-services", Story::Good, |stage| {
+    Scene::new("other-devices-large", Story::Good, |stage| {
         stage.show(Page::Devices)?;
-        stage.press("cmd-r")?;
+        stage.press("cmd-= cmd-= cmd-= cmd-= cmd-= cmd-= cmd-r")?;
         stage.press("down down down down down")?;
-        stage.click(1_010., 290.)?;
-        stage.click(1_010., 505.)
-    }),
+        stage.update(|_, cx| {
+            Settings::update(cx, |values| values.port_scope = PortScope::All);
+        })?;
+        let devices = stage
+            .shell
+            .read_with(stage.cx, |shell, _| shell.devices().clone());
+        let key = demo::file_server();
+        stage.update(|_, cx| {
+            devices.update(cx, |devices, cx| {
+                devices.check_ports(key, (1..=u16::MAX).collect(), cx);
+            });
+        })?;
+        stage.update(|_, cx| devices.update(cx, |devices, cx| devices.identify_services(key, cx)))
+    })
+    .narrow(),
     Scene::new("other-devices-own-ports", Story::Good, |stage| {
         stage.show(Page::Devices)?;
         stage.update(|_, cx| {
