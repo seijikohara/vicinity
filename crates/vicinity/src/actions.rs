@@ -12,6 +12,11 @@ pub const WINDOW_CONTEXT: &str = "Vicinity";
 /// The key context of a table with rows that the user can select. GPUI Kit binds
 /// the arrow keys, Home, End, Page Up, and Page Down.
 const TABLE_CONTEXT: &str = "DataTable";
+/// The key context of a table without an open menu. The menu of a row is a part of
+/// the table, but its keys must not use the selected row.
+const TABLE_WITHOUT_MENU_CONTEXT: &str = "DataTable && !PopupMenu";
+/// The key context of the menu of a row.
+const ROW_MENU_CONTEXT: &str = "DataTable > PopupMenu";
 /// The key context of the search field of a palette.
 const PALETTE_CONTEXT: &str = "Command > Input";
 /// The key context of a button that opens a menu.
@@ -132,7 +137,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("k", SelectUp, table),
         KeyBinding::new("cmd-up", SelectFirst, table),
         KeyBinding::new("cmd-down", SelectLast, table),
-        KeyBinding::new("cmd-c", CopyRow, table),
+        KeyBinding::new("cmd-c", CopyRow, Some(TABLE_WITHOUT_MENU_CONTEXT)),
+        // The keys of GPUI Kit move the selection below the menu.
+        KeyBinding::new("pageup", NoAction, Some(ROW_MENU_CONTEXT)),
+        KeyBinding::new("pagedown", NoAction, Some(ROW_MENU_CONTEXT)),
     ]);
     cx.set_menus(menus());
 }

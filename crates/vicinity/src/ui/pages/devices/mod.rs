@@ -611,7 +611,8 @@ mod tests {
     use std::time::Duration;
 
     use gpui_kit::{
-        Pixels, Role, ScrollDelta, TestAppContext, point, size, test::TestWindowExt as _,
+        ClipboardItem, Pixels, Role, ScrollDelta, TestAppContext, point, size,
+        test::TestWindowExt as _,
     };
     use vicinity_core::{
         MacAddress,
@@ -1193,6 +1194,31 @@ mod tests {
         assert_eq!(text.as_deref(), Some("192.168.4.23"));
         // The menu does not change the selection.
         assert_eq!(page(&test, cx, |page, _| page.selected), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_do_not_reach_the_table_below_a_menu(cx: &mut TestAppContext) {
+        let mut wrong = Vec::new();
+        for key in [
+            "cmd-c", "j", "k", "cmd-up", "cmd-down", "pageup", "pagedown",
+        ] {
+            let test = open(cx);
+            test.update(cx, |window, cx| window.click(("device", 4_usize), cx));
+            test.update(cx, |window, cx| window.right_click(("device", 1_usize), cx));
+            cx.write_to_clipboard(ClipboardItem::new_string("before".to_owned()));
+            test.update(cx, |window, cx| window.press(key, cx));
+            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            let row = view(&test, cx).0;
+            if (text.as_deref(), row) != (Some("before"), 4) {
+                wrong.push((key, text, row));
+            }
+            // The menu is still open, and copies the address of its own device.
+            test.update(cx, |window, cx| window.press("home", cx));
+            test.update(cx, |window, cx| window.press("enter", cx));
+            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(text.as_deref(), Some("192.168.4.23"), "{key}");
+        }
+        assert_eq!(wrong, []);
     }
 
     #[gpui_kit::test]
