@@ -26,7 +26,7 @@ use gpui_kit::{
     px, uniform_list,
 };
 use jiff::Timestamp;
-use vicinity_core::{conflict::AddressConflict, device::DeviceKey};
+use vicinity_core::{conflict::AddressConflict, device::DeviceKey, ports::parse_ports};
 use vicinity_macos::{Error, local_network};
 
 use self::list::{Columns, Filter, Order};
@@ -63,10 +63,14 @@ pub struct DevicesPage {
     /// The name and the notes of the selected device.
     name: Entity<InputState>,
     notes: Entity<TextareaState>,
+    /// The text with the ports of the user.
+    own_ports: Entity<InputState>,
+    /// Why the text with the ports is not valid.
+    ports_problem: Option<String>,
     scroll: UniformListScrollHandle,
     /// The width of the page in the latest drawing.
     width: f32,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
     _clock: Task<()>,
 }
 
@@ -84,6 +88,12 @@ impl DevicesPage {
             TextareaState::new(window, cx)
                 .auto_grow(2, 6)
                 .placeholder("Notes, such as the place of the device")
+        });
+        let text = Settings::get(cx).own_ports.clone();
+        let own_ports = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("22, 80, 8000-8100")
+                .default_value(text)
         });
         let subscriptions = [
             cx.observe(&model, |this, _, cx| this.arrange(cx)),
@@ -106,6 +116,18 @@ impl DevicesPage {
                     });
                 }
             }),
+            cx.subscribe(&own_ports, |this, _, event, cx| match event {
+                // The text can be incomplete while the user types.
+                InputEvent::Change => {
+                    this.ports_problem = None;
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    this.apply_own_ports(cx);
+                }
+                InputEvent::PressEnter { .. } => this.check_ports(cx),
+                InputEvent::Focus => {}
+            }),
         ];
         let clock = cx.spawn(async move |this, cx| {
             loop {
@@ -125,6 +147,8 @@ impl DevicesPage {
             selected: None,
             name,
             notes,
+            own_ports,
+            ports_problem: None,
             scroll: UniformListScrollHandle::new(),
             width: 0.,
             _subscriptions: subscriptions,
@@ -209,6 +233,35 @@ impl DevicesPage {
         if let Some(key) = self.selected {
             self.model
                 .update(cx, |model, cx| model.edit(&key, change, cx));
+        }
+    }
+
+    /// Saves the ports of the user, or shows why the text is not valid. An empty
+    /// field shows no problem until the user starts a check.
+    fn apply_own_ports(&mut self, cx: &mut Context<Self>) {
+        let text = self.own_ports.read(cx).value().trim().to_owned();
+        self.ports_problem = match parse_ports(&text) {
+            Err(problem) if !text.is_empty() => Some(problem),
+            _ => {
+                Settings::update(cx, |values| values.own_ports = text);
+                None
+            }
+        };
+        cx.notify();
+    }
+
+    /// Checks the selected device, unless the ports of the user are not valid.
+    fn check_ports(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.selected else {
+            return;
+        };
+        self.apply_own_ports(cx);
+        let own = self.own_ports.read(cx).value();
+        match Settings::get(cx).port_scope.numbers(&own) {
+            Ok(numbers) => self
+                .model
+                .update(cx, |model, cx| model.check_ports(key, numbers, cx)),
+            Err(problem) => self.ports_problem = Some(problem),
         }
     }
 
@@ -562,6 +615,7 @@ mod tests {
         MacAddress,
         device::{Device, DeviceCollector, Neighbor, Observation},
         network::Ipv4Network,
+        ports::PortScope,
     };
     use vicinity_macos::Error;
 
@@ -650,7 +704,7 @@ mod tests {
         let DeviceKey::Mac(mac) = key else {
             panic!("the device has a hardware address");
         };
-        let call = format!("check 192.168.4.40 {mac}");
+        let call = format!("check 192.168.4.40 {mac} from 0 to 100");
         assert!(test.calls().contains(&call), "{:?}", test.calls());
         test.update(cx, |window, cx| {
             window.click(("open-port", 80_usize), cx);
@@ -658,6 +712,85 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("http://192.168.4.40"));
         test.update(cx, |window, cx| window.click("wake", cx));
         assert!(test.calls().iter().any(|call| call.starts_with("wake ")));
+    }
+
+    #[gpui_kit::test]
+    fn the_user_selects_the_ports_of_a_check(cx: &mut TestAppContext) {
+        let test = open(cx);
+        let checks = |test: &TestWindow| {
+            let calls = test.calls().into_iter();
+            let checks = calls.filter(|call| call.starts_with("check "));
+            checks.collect::<Vec<_>>()
+        };
+        test.update(cx, |window, cx| window.click(("device", 4_usize), cx));
+        // The last item of the menu.
+        test.update(cx, |window, cx| window.click("port-scope", cx));
+        test.update(cx, |window, cx| {
+            window.press("up", cx);
+            window.press("enter", cx);
+        });
+        let values = |cx: &mut TestAppContext| cx.update(|cx| Settings::get(cx).clone());
+        assert_eq!(values(cx).port_scope, PortScope::Own);
+
+        // A wrong text starts no check, and the page names the wrong part.
+        let enter = |text: &str, cx: &mut TestAppContext| {
+            test.update(cx, |window, cx| window.click("own-ports", cx));
+            test.update(cx, |window, cx| {
+                window.press("cmd-a", cx);
+                window.input(text, cx);
+            });
+            test.update(cx, |window, cx| window.click("check-ports", cx));
+        };
+        let problem =
+            |cx: &mut TestAppContext| page(&test, cx, |page, _| page.ports_problem.clone());
+        test.update(cx, |window, cx| window.click("check-ports", cx));
+        assert!(problem(cx).unwrap().contains("at least one port"));
+        enter("22, 80-70", cx);
+        assert!(problem(cx).unwrap().contains("“80-70”"));
+        test.update(cx, |window, _| {
+            assert!(window.try_find("ports-problem").is_some())
+        });
+        assert_eq!(checks(&test), [""; 0]);
+        assert_eq!(values(cx).own_ports, "");
+
+        enter("22, 8090-8099", cx);
+        assert_eq!(problem(cx), None);
+        assert_eq!(values(cx).own_ports, "22, 8090-8099");
+        assert_eq!(checks(&test).len(), 1);
+        assert!(checks(&test)[0].ends_with(" from 0 to 11"));
+        test.update(cx, |window, _| {
+            assert!(window.try_find(("port", 8099_usize)).is_some());
+            assert!(window.try_find(("port", 80_usize)).is_none());
+        });
+        // The Enter key in the field also starts the check.
+        test.update(cx, |window, cx| window.click("own-ports", cx));
+        test.update(cx, |window, cx| window.press("enter", cx));
+        assert_eq!(checks(&test).len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn the_user_continues_the_check_of_a_silent_device(cx: &mut TestAppContext) {
+        let engine = DemoEngine {
+            is_silent: true,
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Devices, engine);
+        cx.update(|cx| Settings::update(cx, |values| values.port_scope = PortScope::All));
+        test.update(cx, |window, cx| window.click(("device", 4_usize), cx));
+        test.update(cx, |window, cx| window.click("check-ports", cx));
+        let check = |cx: &mut TestAppContext| {
+            page(&test, cx, |page, model| {
+                let check = model.port_check(&page.selected.unwrap()).unwrap();
+                (check.is_silent, check.done, check.open.len())
+            })
+        };
+        assert_eq!(check(cx), (true, 200, 0));
+        test.update(cx, |window, cx| window.click("continue-ports", cx));
+        assert_eq!(check(cx), (false, 65_535, 5));
+        assert!(test.calls().last().unwrap().ends_with(" from 200 to 65535"));
+        test.update(cx, |window, _| {
+            assert!(window.try_find("continue-ports").is_none())
+        });
     }
 
     #[gpui_kit::test]

@@ -23,13 +23,14 @@ use vicinity_core::{
     diagnosis::{LocalNetworkAccess, Measurements, Portal, Signal, Stage, Target, diagnose},
     inventory::{Coverage, NetworkId},
     network::{Interface, InterfaceKind, Ipv4Network, Ipv6Network, NetworkConfiguration},
-    ports::{COMMON_PORTS, Port},
+    port_pace::SILENT_PORTS,
+    ports::Port,
     speed::Speed,
     statistics::Samples,
     wifi::{Security, Standard, WifiConnection, WifiNetwork},
 };
 use vicinity_macos::{
-    Control, Error, PortEvent, ScanProgress, ScanResult,
+    Control, Error, PortEvent, ScanProgress, ScanResult, SelectedDevice,
     location::LocationAccess,
     monitor::{MonitorOptions, Path, Snapshot},
     wifi::WifiState,
@@ -368,6 +369,8 @@ pub struct DemoEngine {
     pub radio: Radio,
     /// Whether the functions fail.
     pub fails: bool,
+    /// Whether the devices answer no port at first.
+    pub is_silent: bool,
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The result of the speed test. `None` keeps the test running.
     pub speed: Option<Speed>,
@@ -406,6 +409,7 @@ impl Default for DemoEngine {
             access: LocationAccess::Allowed,
             radio: radio(),
             fails: false,
+            is_silent: false,
             calls: Arc::default(),
             speed: Some(speed()),
             visitors: Vec::new(),
@@ -495,20 +499,31 @@ impl Engine for DemoEngine {
 
     fn check_ports(
         &self,
-        _: &Interface,
-        address: IpAddr,
-        mac: Option<MacAddress>,
+        device: &SelectedDevice,
+        ports: &[u16],
+        skipped: usize,
         _: &Control,
         on_event: &mut dyn FnMut(PortEvent),
     ) -> Result<Vec<Port>, Error> {
-        let mac = mac.map_or("without a MAC address".into(), |mac| mac.to_string());
-        self.note(format!("check {address} {mac}"));
+        let mac = device
+            .mac
+            .map_or("without a MAC address".into(), |mac| mac.to_string());
+        self.note(format!(
+            "check {} {mac} from {skipped} to {}",
+            device.address,
+            ports.len()
+        ));
         if self.fails {
             return Err(Error::Unreachable);
         }
-        let open: Vec<Port> = COMMON_PORTS
+        if self.is_silent && skipped == 0 {
+            return Err(Error::NoAnswer(SILENT_PORTS));
+        }
+        // The last port has no usual purpose.
+        let open: Vec<Port> = [22, 80, 445, 5000, 8099]
             .into_iter()
-            .filter(|port| [22, 80, 445, 5000].contains(&port.number))
+            .filter(|port| ports.contains(port))
+            .map(Port::of)
             .collect();
         for port in &open {
             on_event(PortEvent::Open(*port));

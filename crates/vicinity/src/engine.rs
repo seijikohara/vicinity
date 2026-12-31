@@ -2,7 +2,7 @@
 //!
 //! The tests and the pictures replace the access, so they send nothing.
 
-use std::{any::Any, net::IpAddr};
+use std::any::Any;
 
 use futures_channel::{mpsc::UnboundedReceiver, oneshot};
 use vicinity_core::{
@@ -10,12 +10,12 @@ use vicinity_core::{
     channel::Band,
     inventory::NetworkId,
     network::{Interface, NetworkConfiguration, ScanRange},
-    ports::{COMMON_PORTS, Port},
+    ports::Port,
     speed::Speed,
     wifi::WifiNetwork,
 };
 use vicinity_macos::{
-    Control, Error, PortEvent, ScanPace, ScanProgress, ScanResult, SpeedTest,
+    Control, Error, PortEvent, ScanPace, ScanProgress, ScanResult, SelectedDevice, SpeedTest,
     configuration::configuration,
     local_network,
     location::{LocationAccess, LocationPermission},
@@ -65,17 +65,16 @@ pub trait Engine: Send + Sync + 'static {
         on_progress: &mut dyn FnMut(ScanProgress),
     ) -> Result<ScanResult, Error>;
 
-    /// Asks the device with the hardware address `mac` for the ports that devices
-    /// use most.
+    /// Finds out which ports of a device accept connections.
     ///
     /// # Errors
     ///
     /// See [`vicinity_macos::check_ports`].
     fn check_ports(
         &self,
-        interface: &Interface,
-        address: IpAddr,
-        mac: Option<MacAddress>,
+        device: &SelectedDevice,
+        ports: &[u16],
+        skipped: usize,
         control: &Control,
         on_event: &mut dyn FnMut(PortEvent),
     ) -> Result<Vec<Port>, Error>;
@@ -195,13 +194,13 @@ impl Engine for SystemEngine {
 
     fn check_ports(
         &self,
-        interface: &Interface,
-        address: IpAddr,
-        mac: Option<MacAddress>,
+        device: &SelectedDevice,
+        ports: &[u16],
+        skipped: usize,
         control: &Control,
         on_event: &mut dyn FnMut(PortEvent),
     ) -> Result<Vec<Port>, Error> {
-        vicinity_macos::check_ports(interface, address, mac, &COMMON_PORTS, control, on_event)
+        vicinity_macos::check_ports(device, ports, skipped, control, on_event)
     }
 
     fn wake(&self, interface: &Interface, device: MacAddress) -> Result<(), Error> {

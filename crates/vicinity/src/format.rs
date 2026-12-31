@@ -1,5 +1,7 @@
 //! Texts for numbers and times.
 
+use std::time::Duration;
+
 use jiff::{Timestamp, tz::TimeZone};
 
 const MINUTE: i64 = 60;
@@ -63,6 +65,21 @@ fn date_with(format: &str, time: i64, zone: &TimeZone) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+/// Describes how long an operation still takes, such as "about 3 min left".
+pub fn time_left(time: Duration) -> String {
+    /// The largest number of seconds before the text changes to minutes.
+    const MOST_SECONDS: u64 = 90;
+    // A rounded estimate changes less often.
+    const STEP: u64 = 5;
+    let seconds = time.as_secs().max(1);
+    if seconds <= MOST_SECONDS {
+        format!("about {} s left", seconds.next_multiple_of(STEP))
+    } else {
+        let minutes = seconds.div_ceil(MINUTE.unsigned_abs());
+        format!("about {minutes} min left")
+    }
 }
 
 /// Returns a number with its noun, such as "1 device" or "2 devices".
@@ -130,6 +147,16 @@ mod tests {
         assert_eq!(seen(3 * HOUR), "Seen 3 h ago");
         assert_eq!(seen(2 * DAY), "Seen 2 days ago");
         assert!(seen(30 * DAY).starts_with("Seen on "));
+    }
+
+    #[test]
+    fn a_long_operation_has_an_estimate() {
+        let left = |seconds| time_left(Duration::from_secs(seconds));
+        assert_eq!(left(0), "about 5 s left");
+        assert_eq!(left(42), "about 45 s left");
+        assert_eq!(left(90), "about 90 s left");
+        assert_eq!(left(91), "about 2 min left");
+        assert_eq!(left(600), "about 10 min left");
     }
 
     #[test]

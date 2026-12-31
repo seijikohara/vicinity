@@ -25,13 +25,16 @@ pub enum Error {
     NetworkChanged,
     /// Another device uses the address of the selected device.
     #[error(
-        "Another device uses the address of this device now, so Vicinity did not check its \
-         ports. Scan the network again"
+        "Another device uses the address of this device now, so Vicinity opens no more \
+         connections. Scan the network again"
     )]
     AddressReused,
     /// The device does not answer at all.
     #[error("The device does not answer. Make sure that it is on, and scan the network again")]
     Unreachable,
+    /// None of the first ports of the device answers. The value is their number.
+    #[error("The device does not answer. None of the first {0} ports answered")]
+    NoAnswer(usize),
     /// This Mac has no Wi-Fi interface.
     #[error("This Mac has no Wi-Fi interface")]
     NoWifi,

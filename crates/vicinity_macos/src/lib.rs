@@ -52,7 +52,7 @@ pub use defaults::{read_text, write_text};
 pub use error::Error;
 pub use instance::show_earlier_instance;
 pub use neighbors::neighbors;
-pub use ports::{PortEvent, check_ports};
+pub use ports::{PortEvent, SelectedDevice, check_ports};
 pub use scan::{ScanPace, ScanProgress, ScanResult, scan, scan_at};
 pub use speed::{LONGEST_TEST, SpeedTest};
 pub use wake::wake;

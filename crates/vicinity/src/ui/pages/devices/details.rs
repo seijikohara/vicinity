@@ -7,7 +7,7 @@ use gpui_kit::{
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, Icon, Sizable as _,
+        ActiveTheme as _, Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::{Input, Textarea},
@@ -26,7 +26,7 @@ use vicinity_core::{
     device::{Device, DeviceKey},
     diagnosis::milliseconds,
     inventory::{Change, DeviceRecord, Event},
-    ports::{COMMON_PORTS, Port},
+    ports::{Port, PortScope},
 };
 
 use super::{DETAILS_WIDTH, DevicesPage, list::kind_icon};
@@ -34,6 +34,7 @@ use crate::{
     assets::IconName,
     format,
     model::{PortCheck, Presence},
+    settings::Settings,
     theme::{BODY, CAPTION, tabular},
     ui::{
         dialogs,
@@ -43,6 +44,11 @@ use crate::{
 
 /// The number of changes that the history shows.
 const HISTORY: usize = 20;
+/// The number of open ports that the details show. Some firewalls accept
+/// connections on every port, and thousands of rows make the window slow.
+const SHOWN_PORTS: usize = 200;
+/// The width of the numbers in the list of the open ports.
+const PORT_WIDTH: f32 = 48.;
 /// Explains the state “No answer”.
 const NO_ANSWER: &str = "The device did not answer the latest scan. Only the address table of \
                          macOS contains it, for up to 20 minutes after the device left. A device \
@@ -235,11 +241,9 @@ impl DevicesPage {
             Button::new("check-ports")
                 .label("Check ports")
                 .icon(IconName::Plug)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.model
-                        .update(cx, |model, cx| model.check_ports(key, cx));
-                }))
+                .on_click(cx.listener(|this, _, _, cx| this.check_ports(cx)))
         };
+        let scope = Settings::get(cx).port_scope;
         let can_wake = matches!(key, DeviceKey::Mac(_)) && !is_this_mac;
         let name = record.display_name().to_owned();
         let forget = {
@@ -248,7 +252,7 @@ impl DevicesPage {
                 dialogs::forget(&model, key, &name, window, cx);
             }
         };
-        let results = check.map(|check| render_ports(check, main_address(record), cx));
+        let results = check.map(|check| self.render_ports(key, check, main_address(record), cx));
         let is_new = !record.is_known;
         v_flex()
             .gap_2()
@@ -291,13 +295,19 @@ impl DevicesPage {
                         )
                     }),
             )
+            .child(self.render_scope(scope, is_running, cx))
             .when(results.is_none(), |this| {
                 this.child(explanation(
                     if is_here {
                         format!(
-                            "“Check ports” connects to {} common ports of this device, and of no \
-                             other device.",
-                            COMMON_PORTS.len()
+                            "“Check ports” connects to {} of this device, and of no other \
+                             device. The check sends no data.",
+                            match scope {
+                                PortScope::Common => "100 common ports",
+                                PortScope::WellKnown => "the ports 1 to 1,023",
+                                PortScope::All => "all 65,535 ports",
+                                PortScope::Own => "the ports that you enter",
+                            }
                         )
                     } else {
                         "The device is not in the network now, so it does not answer.".to_owned()
@@ -306,6 +316,99 @@ impl DevicesPage {
                 ))
             })
             .children(results)
+    }
+
+    /// Shows which ports a check asks.
+    fn render_scope(&self, selected: PortScope, is_running: bool, cx: &mut Context<Self>) -> Div {
+        let page = cx.entity();
+        let menu = Button::new("port-scope")
+            .outline()
+            .small()
+            .label(selected.label())
+            .dropdown_caret(true)
+            .disabled(is_running)
+            .accessibility_label("Ports to check")
+            .dropdown_menu(move |menu, _, _| {
+                PortScope::ALL.into_iter().fold(menu, |menu, scope| {
+                    let page = page.clone();
+                    menu.item(
+                        PopupMenuItem::new(scope.label())
+                            .checked(scope == selected)
+                            .on_click(move |_, _, cx| {
+                                Settings::update(cx, |values| values.port_scope = scope);
+                                page.update(cx, |page, cx| {
+                                    page.ports_problem = None;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                })
+            });
+        let is_own = selected == PortScope::Own;
+        v_flex()
+            .gap_2()
+            .child(menu)
+            .when(is_own, |this| {
+                this.child(
+                    div().id("own-ports").test_support().child(
+                        Input::new(&self.own_ports)
+                            .small()
+                            .disabled(is_running)
+                            .aria_label("Own ports"),
+                    ),
+                )
+            })
+            .children(
+                self.ports_problem
+                    .clone()
+                    .filter(|_| is_own)
+                    .map(|problem| {
+                        problem_text(&problem, cx)
+                            .id("ports-problem")
+                            .test_support()
+                    }),
+            )
+    }
+
+    /// Shows the progress and the result of a check.
+    fn render_ports(
+        &self,
+        key: DeviceKey,
+        check: &PortCheck,
+        address: Option<IpAddr>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let shown = &check.open[..check.open.len().min(SHOWN_PORTS)];
+        let rows = shown.iter().map(|port| render_port(*port, address, cx));
+        let continues = cx.listener(move |this, _, _, cx| {
+            this.model
+                .update(cx, |model, cx| model.continue_port_check(key, cx));
+        });
+        v_flex()
+            .gap_1()
+            .when(check.is_running(), |this| {
+                this.child(render_progress(check, cx))
+            })
+            .children(rows)
+            .when(check.open.len() > SHOWN_PORTS, |this| {
+                this.child(explanation(
+                    format!("The list shows the first {SHOWN_PORTS} open ports."),
+                    cx,
+                ))
+            })
+            .children(result(check).map(|result| explanation(result, cx)))
+            .when(check.is_silent, |this| {
+                this.child(
+                    h_flex().pt_1().child(
+                        Button::new("continue-ports")
+                            .outline()
+                            .small()
+                            .label("Continue anyway")
+                            .on_click(continues),
+                    ),
+                )
+            })
+            .children(check.error.as_deref().map(|error| problem_text(error, cx)))
     }
 
     fn render_addresses(
@@ -471,56 +574,54 @@ fn render_reasons(device: &Device, cx: &App) -> Div {
         })
 }
 
-fn render_ports(check: &PortCheck, address: Option<IpAddr>, cx: &App) -> Div {
-    let theme = cx.theme();
-    let count = COMMON_PORTS.len();
-    #[allow(clippy::cast_precision_loss, reason = "the list has 100 ports")]
-    let value = check.done as f32 / count as f32 * 100.;
-    let rows = check
-        .open
-        .iter()
-        .map(|port| render_port(*port, address, cx));
+/// Shows why an operation failed. `problem` has no full stop.
+fn problem_text(problem: &str, cx: &App) -> Div {
+    h_flex()
+        .items_start()
+        .gap_1p5()
+        .text_size(CAPTION)
+        .text_color(cx.theme().red)
+        .child(Icon::new(IconName::CircleAlert).xsmall().mt_0p5())
+        .child(div().flex_1().min_w_0().child(format!("{problem}.")))
+}
+
+fn render_progress(check: &PortCheck, cx: &App) -> Div {
+    let (done, total) = (check.done, check.total());
+    #[allow(clippy::cast_precision_loss, reason = "a device has 65,535 ports")]
+    let value = done as f32 / total.max(1) as f32 * 100.;
+    let count = format!("{} of {}", format::digits(done), format::digits(total));
+    let text = match check.time_left {
+        Some(time) => format!("{count} ports, {}", format::time_left(time)),
+        None => format!("{count} ports"),
+    };
     v_flex()
         .gap_1()
-        .when(check.is_running(), |this| {
-            this.child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Progress::new("ports-progress")
-                            .accessibility_label("Progress of the port check")
-                            .flex_1()
-                            .value(value),
-                    )
-                    .child(
-                        caption(format!("{} of {count}", check.done), cx).font_features(tabular()),
-                    ),
-            )
-        })
-        .children(rows)
-        .when(!check.is_running() && check.error.is_none(), |this| {
-            this.child(explanation(
-                if check.open.is_empty() {
-                    format!("None of the {} checked ports is open.", check.done)
-                } else {
-                    format!(
-                        "{} of {} checked ports accept connections.",
-                        check.open.len(),
-                        check.done
-                    )
-                },
-                cx,
-            ))
-        })
-        .children(check.error.clone().map(|error| {
-            h_flex()
-                .items_start()
-                .gap_1p5()
-                .text_size(CAPTION)
-                .text_color(theme.red)
-                .child(Icon::new(IconName::CircleAlert).xsmall().mt_0p5())
-                .child(div().flex_1().min_w_0().child(format!("{error}.")))
-        }))
+        .child(
+            Progress::new("ports-progress")
+                .accessibility_label("Progress of the port check")
+                .value(value),
+        )
+        .child(caption(text, cx).font_features(tabular()))
+}
+
+/// Describes the result of a check that ended without an error.
+fn result(check: &PortCheck) -> Option<String> {
+    if check.is_running() || check.error.is_some() {
+        return None;
+    }
+    let done = format::digits(check.done);
+    Some(if check.is_silent {
+        format!(
+            "The device does not answer. Vicinity stopped after {done} of {} ports. The device is \
+             off, or it ignores the connections.",
+            format::digits(check.total())
+        )
+    } else if check.open.is_empty() {
+        format!("None of the {done} checked ports is open.")
+    } else {
+        let open = format::digits(check.open.len());
+        format!("{open} of {done} checked ports accept connections.")
+    })
 }
 
 fn render_port(port: Port, address: Option<IpAddr>, cx: &App) -> impl IntoElement {
@@ -538,19 +639,22 @@ fn render_port(port: Port, address: Option<IpAddr>, cx: &App) -> impl IntoElemen
         .id(("port", usize::from(port.number)))
         .test_support()
         .role(Role::ListItem)
-        .aria_label(format!("Port {}, {}", port.number, port.service))
+        .aria_label(match port.service {
+            Some(service) => format!("Port {}, {service}", port.number),
+            None => format!("Port {}", port.number),
+        })
         .min_h(px(28.))
         .gap_2()
         .text_size(BODY)
         .child(
             div()
                 .flex_none()
-                .w(px(48.))
+                .w(px(PORT_WIDTH))
                 .font_features(tabular())
                 .text_color(cx.theme().muted_foreground)
                 .child(port.number.to_string()),
         )
-        .child(div().flex_1().min_w_0().truncate().child(port.service))
+        .child(div().flex_1().min_w_0().truncate().children(port.service))
         .children(open)
 }
 

@@ -1,6 +1,8 @@
 //! The ports that a check of one device asks, and what they offer.
 
-use std::net::IpAddr;
+use std::{net::IpAddr, ops::RangeInclusive};
+
+use serde::{Deserialize, Serialize};
 
 /// How the user can open a service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,21 +58,136 @@ impl OpenWith {
     }
 }
 
-/// A TCP port with a known purpose.
+/// A TCP port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Port {
     /// The number.
     pub number: u16,
-    /// What a device usually offers on the port.
-    pub service: &'static str,
+    /// What a device usually offers on the port. `None` for a number that has no
+    /// widespread purpose.
+    pub service: Option<&'static str>,
     /// How the user can open the service.
     pub open_with: Option<OpenWith>,
+}
+
+impl Port {
+    /// Returns the port with its usual purpose.
+    pub fn of(number: u16) -> Self {
+        [&COMMON_PORTS[..], &OTHER_PORTS]
+            .into_iter()
+            .find_map(|ports| {
+                let index = ports.binary_search_by_key(&number, |port| port.number);
+                index.ok().map(|index| ports[index])
+            })
+            .unwrap_or(Self {
+                number,
+                service: None,
+                open_with: None,
+            })
+    }
+}
+
+/// Which ports a check asks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PortScope {
+    /// The ports of [`COMMON_PORTS`].
+    #[default]
+    Common,
+    /// The ports that the IANA reserves for services of the system.
+    WellKnown,
+    /// Every port.
+    All,
+    /// The ports that the user entered.
+    Own,
+}
+
+impl PortScope {
+    /// All scopes in the order of the menu.
+    pub const ALL: [Self; 4] = [Self::Common, Self::WellKnown, Self::All, Self::Own];
+
+    /// Returns the name for the user.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Common => "Common ports",
+            Self::WellKnown => "Ports 1 to 1,023",
+            Self::All => "All ports",
+            Self::Own => "Own ports",
+        }
+    }
+
+    /// Returns the ports of the scope. `own` is the text for [`Self::Own`].
+    ///
+    /// The common ports come first. The user then sees the likely results early,
+    /// and a device that answers only on a common port does not look silent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an explanation if `own` is not valid. See [`parse_ports`].
+    pub fn numbers(self, own: &str) -> Result<Vec<u16>, String> {
+        let mut numbers: Vec<u16> = match self {
+            Self::Common => COMMON_PORTS.iter().map(|port| port.number).collect(),
+            Self::WellKnown => (1..=LAST_WELL_KNOWN_PORT).collect(),
+            Self::All => (1..=u16::MAX).collect(),
+            Self::Own => parse_ports(own)?.into_iter().flatten().collect(),
+        };
+        let is_common =
+            |number: &u16| COMMON_PORTS.binary_search_by_key(number, |port| port.number);
+        numbers.sort_unstable_by_key(|number| (is_common(number).is_err(), *number));
+        numbers.dedup();
+        Ok(numbers)
+    }
+}
+
+/// The last port that the IANA reserves for services of the system.
+const LAST_WELL_KNOWN_PORT: u16 = 1_023;
+
+/// Reads ports and ranges that commas or spaces separate, such as
+/// "22, 80, 8000-8100".
+///
+/// # Errors
+///
+/// Returns an explanation that names the first wrong part, without a full stop.
+pub fn parse_ports(text: &str) -> Result<Vec<RangeInclusive<u16>>, String> {
+    // A dash with spaces around it still connects the two numbers of a range.
+    let text = text.replace(['–', '—'], "-");
+    let parts: Vec<&str> = text.split('-').map(str::trim).collect();
+    let text = parts.join("-");
+    let ranges: Vec<_> = text
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(parse_range)
+        .collect::<Result<_, _>>()?;
+    if ranges.is_empty() {
+        return Err("Enter at least one port, such as 80 or 8000-8100".to_owned());
+    }
+    Ok(ranges)
+}
+
+fn parse_range(part: &str) -> Result<RangeInclusive<u16>, String> {
+    let (first, last) = part.split_once('-').unwrap_or((part, part));
+    let number = |text: &str| {
+        let is_number = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+        if !is_number {
+            return Err(format!(
+                "“{part}” is not a port. Enter a number such as 80, or a range such as 8000-8100"
+            ));
+        }
+        let number = text.parse().ok().filter(|number| *number > 0);
+        number.ok_or_else(|| format!("“{text}” is not a port. Enter a number from 1 to 65535"))
+    };
+    let (first, last) = (number(first)?, number(last)?);
+    if first > last {
+        return Err(format!(
+            "“{part}” ends before it starts. Enter {last}-{first}"
+        ));
+    }
+    Ok(first..=last)
 }
 
 const fn port(number: u16, service: &'static str) -> Port {
     Port {
         number,
-        service,
+        service: Some(service),
         open_with: None,
     }
 }
@@ -78,7 +195,7 @@ const fn port(number: u16, service: &'static str) -> Port {
 const fn open(number: u16, service: &'static str, open_with: OpenWith) -> Port {
     Port {
         number,
-        service,
+        service: Some(service),
         open_with: Some(open_with),
     }
 }
@@ -189,6 +306,63 @@ pub const COMMON_PORTS: [Port; 100] = [
     port(62078, "Synchronization of an iPhone or iPad"),
 ];
 
+/// More ports from the registry of the IANA. A check of the common ports does not
+/// ask them, because few devices use them.
+const OTHER_PORTS: [Port; 52] = [
+    port(7, "Echo"),
+    port(9, "Discard"),
+    port(13, "Date and time (Daytime)"),
+    port(19, "Test characters (Chargen)"),
+    port(37, "Time"),
+    port(43, "Domain owners (Whois)"),
+    port(49, "Sign-in (TACACS)"),
+    port(70, "Documents (Gopher)"),
+    port(102, "Industrial control (S7)"),
+    port(161, "Device management (SNMP)"),
+    port(194, "Chat (IRC)"),
+    port(464, "Password change (Kerberos)"),
+    port(502, "Industrial control (Modbus)"),
+    port(512, "Remote commands (rexec)"),
+    port(513, "Remote login without encryption (rlogin)"),
+    port(514, "Remote commands (rsh)"),
+    port(593, "Windows remote calls (RPC over HTTP)"),
+    port(749, "Sign-in administration (Kerberos)"),
+    port(860, "Network disks (iSCSI)"),
+    port(992, "Encrypted remote login (Telnet)"),
+    port(1194, "VPN (OpenVPN)"),
+    port(1352, "Groupware (Notes)"),
+    port(1900, "UPnP discovery"),
+    port(2181, "Coordination of servers (ZooKeeper)"),
+    port(2379, "Coordination of servers (etcd)"),
+    port(3260, "Network disks (iSCSI)"),
+    port(3268, "Directory (Active Directory)"),
+    port(3269, "Encrypted directory (Active Directory)"),
+    port(3478, "Connection aid (STUN)"),
+    port(3493, "Power supply (NUT)"),
+    port(3690, "Source code (Subversion)"),
+    port(4369, "Erlang services"),
+    port(4840, "Industrial control (OPC UA)"),
+    port(5061, "Encrypted Internet telephony (SIP)"),
+    port(5269, "Chat between servers (XMPP)"),
+    port(5671, "Encrypted messages (AMQP)"),
+    port(5672, "Messages (AMQP)"),
+    port(5984, "Database (CouchDB)"),
+    port(5986, "Encrypted Windows management (WinRM)"),
+    port(6000, "Display server (X11)"),
+    port(6566, "Scanning (SANE)"),
+    port(6667, "Chat (IRC)"),
+    port(9101, "Backup (Bacula)"),
+    port(9102, "Backup (Bacula)"),
+    port(9103, "Backup (Bacula)"),
+    port(9418, "Source code (Git)"),
+    port(10050, "Monitoring (Zabbix)"),
+    port(11211, "Memory cache (memcached)"),
+    port(17500, "Synchronization (Dropbox)"),
+    port(25565, "Game server (Minecraft)"),
+    port(44818, "Industrial control (EtherNet/IP)"),
+    port(47808, "Building control (BACnet)"),
+];
+
 #[cfg(test)]
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
@@ -197,11 +371,71 @@ mod tests {
 
     #[test]
     fn has_each_port_once_in_ascending_order() {
+        for ports in [&COMMON_PORTS[..], &OTHER_PORTS] {
+            let mut pairs = ports.windows(2);
+            assert!(pairs.all(|pair| pair[0].number < pair[1].number));
+        }
+        let mut others = OTHER_PORTS.iter();
+        assert!(others.all(|other| !COMMON_PORTS.iter().any(|port| port.number == other.number)));
+    }
+
+    #[test]
+    fn names_only_the_ports_with_a_purpose() {
+        assert_eq!(Port::of(22), COMMON_PORTS[2]);
+        assert_eq!(Port::of(502).service, Some("Industrial control (Modbus)"));
+        assert_eq!(Port::of(8_099).service, None);
+        assert_eq!(Port::of(8_099).number, 8_099);
+    }
+
+    #[test]
+    fn a_scope_starts_with_the_common_ports() {
+        let numbers = |scope: PortScope| scope.numbers("8099, 80, 1-22, 22").unwrap();
+        assert_eq!(numbers(PortScope::Common).len(), 100);
+        assert_eq!(numbers(PortScope::WellKnown).len(), 1_023);
+        let mut all = numbers(PortScope::All);
         assert!(
-            COMMON_PORTS
-                .windows(2)
-                .all(|pair| pair[0].number < pair[1].number)
+            all[..100]
+                .iter()
+                .copied()
+                .eq(COMMON_PORTS.iter().map(|port| port.number))
         );
+        all.sort_unstable();
+        assert!(all.into_iter().eq(1..=u16::MAX));
+        let own = numbers(PortScope::Own);
+        assert_eq!(own[..5], [20, 21, 22, 80, 1]);
+        assert_eq!(own.len(), 24);
+    }
+
+    #[test]
+    fn reads_ports_and_ranges() {
+        assert_eq!(
+            parse_ports("22, 80, 8000-8100"),
+            Ok(vec![22..=22, 80..=80, 8000..=8100])
+        );
+        assert_eq!(
+            parse_ports(" 22 80\t1 – 3,,"),
+            Ok(vec![22..=22, 80..=80, 1..=3])
+        );
+        assert_eq!(parse_ports("65535").map(|ranges| ranges.len()), Ok(1));
+    }
+
+    #[test]
+    fn names_the_wrong_part() {
+        for (text, part) in [
+            ("22, http", "“http”"),
+            ("22, 0", "“0”"),
+            ("80, 65536", "“65536”"),
+            ("99999999999", "“99999999999”"),
+            ("80-", "“80-”"),
+            ("-80", "“-80”"),
+            ("1-2-3", "“1-2-3”"),
+            ("+80", "“+80”"),
+            ("90-80", "Enter 80-90"),
+            (" , ", "at least one port"),
+        ] {
+            let problem = parse_ports(text).unwrap_err();
+            assert!(problem.contains(part), "{text}: {problem}");
+        }
     }
 
     #[test]
