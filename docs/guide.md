@@ -168,6 +168,11 @@ A scan usually covers your entire network.
 One scan covers at most 1,022 addresses (a /22 network).
 In a larger network, click the range in the toolbar, and select the part to scan.
 
+A network has too many IPv6 addresses to ask each one.
+Vicinity thus sends one request to all devices over IPv6, and reads the address table of macOS.
+It combines the IPv4 and IPv6 addresses with the same hardware address (MAC) to one device.
+A device without an IPv4 address appears in the list with its IPv6 address.
+
 To stop a scan, press <kbd>⌘.</kbd>.
 
 ### Read the list
@@ -352,6 +357,8 @@ It uses these methods:
 | --- | --- |
 | Each address in the range that the toolbar shows | An echo request, at most two times |
 | All devices on your network | Questions for services with Bonjour and UPnP |
+| All devices on your network that use IPv6 | An echo request to the address `ff02::1`, two times |
+| Each device that answers over IPv6 | An echo request |
 | Each device in the range that Vicinity found | A question for its NetBIOS name |
 | Each device in the range that offers a UPnP description | A request for the description |
 | A name server inside your network | Questions for the host names of the devices |

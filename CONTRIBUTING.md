@@ -65,7 +65,7 @@ These modules contain the most important decisions:
 
 - **No network in the core:** `vicinity_core` receives measurements and bytes as values. Its tests thus need no network.
 - **No contact with other devices in a test:** The tests send messages only to the test Mac. Mark a test that needs a real network with `#[ignore]`.
-- **A scan stays in the local network:** Never contact an address outside the selected range. Keep the limits for the number of messages.
+- **A scan stays in the local network:** Never contact an IPv4 address outside the selected range. Over IPv6, contact only devices that answered the request to all devices. Keep the limits for the number of messages.
 - **The current network only:** The measurements can be paused while the network changes. Compare the network again directly before an operation sends messages.
 - **No address in the report:** The user can publish the copied report. `diagnose_without_addresses` in `diagnosis.rs` creates its texts.
 - **No new destination without documentation:** If the app contacts a new server, add it to the README and to the [user guide](docs/guide.md#what-vicinity-sends).

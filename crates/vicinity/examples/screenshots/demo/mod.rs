@@ -19,6 +19,7 @@ use vicinity::engine::{Engine, Location, Measuring, Radio, ScanRequest, SpeedTes
 use vicinity_core::{
     MacAddress,
     channel::{Band, Channel, ChannelWidth},
+    device::Device,
     diagnosis::{LocalNetworkAccess, Measurements, Portal, Signal, Stage, Target, diagnose},
     inventory::{Coverage, NetworkId},
     network::{Interface, InterfaceKind, Ipv4Network, Ipv6Network, NetworkConfiguration},
@@ -370,6 +371,8 @@ pub struct DemoEngine {
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The result of the speed test. `None` keeps the test running.
     pub speed: Option<Speed>,
+    /// More devices that a scan finds.
+    pub visitors: Vec<Device>,
 }
 
 /// Leaves a note when a speed test ends.
@@ -405,6 +408,7 @@ impl Default for DemoEngine {
             fails: false,
             calls: Arc::default(),
             speed: Some(speed()),
+            visitors: Vec::new(),
         }
     }
 }
@@ -474,6 +478,7 @@ impl Engine for DemoEngine {
         }
         let mut devices = present_devices();
         devices.extend(new_devices());
+        devices.extend(self.visitors.iter().cloned());
         on_progress(ScanProgress {
             fraction: 0.42,
             devices: devices[..8].to_vec(),

@@ -148,7 +148,7 @@ It contacts only these destinations:
 | The name servers of your Mac | Every 2 seconds | A question for the address of `apple.com` |
 | `captive.apple.com` | Every 30 seconds, or every 5 seconds without a connection | An unencrypted request for a web page, which finds sign-in pages |
 | Servers of Apple for speed tests | Only after you click **Measure the speed** | As much data as your connection permits for up to 30 seconds |
-| The devices on your network | Only during a scan | Short messages to at most 1,022 addresses of your own network |
+| The devices on your network | Only during a scan | Short messages to at most 1,022 addresses and to all devices of your own network, also over IPv6 |
 | One device that you select | Only after you click **Check ports** or **Wake** | An echo request and connections to 100 ports, or a wake message |
 
 - To stop the regular requests, click **Pause** or close the window.
@@ -160,7 +160,7 @@ Vicinity stores the records of your devices in `~/Library/Application Support/Vi
 ## Limits
 
 - **Size of a scan:** One scan covers at most a /22 network, which has 1,022 addresses. In a larger network, select one part after the other.
-- **Missing devices:** A scan can miss a device that sleeps or that ignores all requests. Vicinity does not search the IPv6 addresses of the network one by one.
+- **Missing devices:** A scan can miss a device that sleeps or that ignores all requests. It finds most devices without an IPv4 address only if they answer a request to all devices.
 - **Devices that left:** macOS keeps the address of a device for up to 20 minutes. During this time, a scan can still show the device.
 - **Estimated values:** The kind of a device is an estimate. Private MAC addresses do not reveal the manufacturer, and a device can change them.
 - **Names of Wi-Fi networks:** Without the location permission, macOS hides the names and the BSSIDs. The country then comes from the region in System Settings.
