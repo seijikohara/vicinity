@@ -67,11 +67,20 @@ impl Scan<'_> {
             }
         });
         let mut answers = ipv4?;
+        let neighbors = read_table(&table, !ipv6.is_empty());
+        let mac = |address: IpAddr| {
+            let entry = neighbors.iter().find(|entry| entry.address == address);
+            entry.map(|entry| entry.mac)
+        };
         for (key, answer) in ipv6 {
             // A device with both kinds of addresses describes itself only once.
-            let is_known = answers
-                .iter()
-                .any(|((_, endpoint), known)| *endpoint == key.1 && known.location.is_some());
+            // Another device can use the same name, for example a copy of a
+            // virtual machine, so only the hardware address proves the identity.
+            let is_known = mac(key.0).is_some_and(|own| {
+                answers.iter().any(|((address, endpoint), known)| {
+                    *endpoint == key.1 && known.location.is_some() && mac(*address) == Some(own)
+                })
+            });
             if !is_known {
                 answers.insert(key, answer);
             }
@@ -189,14 +198,7 @@ impl Scan<'_> {
             });
             // macOS adds a device to the table before it connects to the device.
             let has_ipv6 = group.iter().any(|((address, _), _)| address.is_ipv6());
-            let neighbors = if has_ipv6 {
-                table().unwrap_or_else(|error| {
-                    log::info!("the address table is not available: {error}");
-                    Vec::new()
-                })
-            } else {
-                Vec::new()
-            };
+            let neighbors = read_table(&table, has_ipv6);
             for (((address, _), answer), mut description) in group.iter().zip(descriptions) {
                 if address.is_ipv6() {
                     let entry = neighbors.iter().find(|entry| entry.address == *address);
@@ -234,6 +236,17 @@ impl Scan<'_> {
         );
         ws_discovery::parse_description(&page.ok()?.body).ok()
     }
+}
+
+/// Reads the address table, but only if the scan `needs` the table.
+fn read_table(table: impl Fn() -> io::Result<Vec<Neighbor>>, needs: bool) -> Vec<Neighbor> {
+    if !needs {
+        return Vec::new();
+    }
+    table().unwrap_or_else(|error| {
+        log::info!("the address table is not available: {error}");
+        Vec::new()
+    })
 }
 
 /// Returns a new number for a message.
@@ -594,8 +607,10 @@ pub(super) mod tests {
         assert_eq!(requests.load(Ordering::Relaxed), 2);
     }
 
-    #[test]
-    fn asks_a_device_with_both_kinds_of_addresses_once() {
+    /// Runs a scan in which `127.0.0.1` and `::1` answer with the same name for
+    /// other devices. Returns the addresses with a description, and the number of
+    /// requests over IPv4 and IPv6.
+    fn ask_with_one_endpoint(table: &[Neighbor]) -> (Vec<IpAddr>, [usize; 2]) {
         let answer = |_: &str, stream: &mut TcpStream| send_page(stream, &printer_metadata());
         let (ipv4, ipv4_requests) = describe("127.0.0.1:0", answer);
         let (ipv6, ipv6_requests) = describe("[::1]:0", answer);
@@ -606,17 +621,52 @@ pub(super) mod tests {
             ws_discovery_ipv6: respond("[::1]:0", answer).0,
             ..silence()
         };
-        let observations = ask(
-            &ipv6_loopback(THIS_MAC),
-            1,
-            endpoints,
-            &Control::default(),
-            &[],
-        );
-        let expected = found(Ipv4Addr::LOCALHOST.into(), printer());
-        assert_eq!(observations, [expected]);
-        assert_eq!(ipv4_requests.load(Ordering::Relaxed), 1);
-        assert_eq!(ipv6_requests.load(Ordering::Relaxed), 0);
+        let interface = ipv6_loopback(THIS_MAC);
+        let observations = ask(&interface, 1, endpoints, &Control::default(), table);
+        let described = observations.into_iter().filter_map(|other| match other {
+            Observation::WsDiscovery {
+                address,
+                description,
+            } => {
+                assert_eq!(description, printer());
+                Some(address)
+            }
+            _ => None,
+        });
+        let requests = [ipv4_requests, ipv6_requests];
+        (
+            described.collect(),
+            requests.map(|count| count.load(Ordering::Relaxed)),
+        )
+    }
+
+    fn neighbors_with(ipv4: u8, ipv6: u8) -> [Neighbor; 2] {
+        let neighbor = |address, last| Neighbor {
+            address,
+            mac: MacAddress::new([0x00, 0x03, 0x93, 0, 0, last]),
+        };
+        [
+            neighbor(Ipv4Addr::LOCALHOST.into(), ipv4),
+            neighbor(Ipv6Addr::LOCALHOST.into(), ipv6),
+        ]
+    }
+
+    #[test]
+    fn asks_a_device_with_both_kinds_of_addresses_once() {
+        let (described, requests) = ask_with_one_endpoint(&neighbors_with(1, 1));
+        assert_eq!(described, [IpAddr::from(Ipv4Addr::LOCALHOST)]);
+        assert_eq!(requests, [1, 0]);
+    }
+
+    #[test]
+    fn keeps_another_device_with_the_same_endpoint() {
+        let both: [IpAddr; 2] = [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()];
+        let (described, requests) = ask_with_one_endpoint(&neighbors_with(1, 2));
+        assert_eq!(described, both);
+        assert_eq!(requests, [1, 1]);
+        // Without a hardware address, the answers can come from two devices.
+        let table = neighbors_with(1, 1);
+        assert_eq!(ask_with_one_endpoint(&table[1..]).0, both);
     }
 
     #[test]

@@ -531,7 +531,7 @@ A scan contacts only the addresses of your own network:
 | Each device in the range that Vicinity found | A question for its NetBIOS name |
 | Each device in the range that offers a UPnP description | A request for the description |
 | Each device in the range that answers with WS-Discovery | An unencrypted request (HTTP) for the name, the manufacturer, and the model. A device can receive up to 4 requests, because one device can announce several descriptions. |
-| Each device that answers with WS-Discovery over IPv6, but not from an IPv4 address in the range | The same request for the name, the manufacturer, and the model |
+| Each device that answers with WS-Discovery over IPv6 | The same request for the name, the manufacturer, and the model. If the device with the same hardware address (MAC) also answered over IPv4 with a description, Vicinity sends no request over IPv6. |
 | The name servers inside your network | Questions for the host names of the devices |
 
 - **Name servers:** Vicinity does not send the addresses of your devices to a name server outside your network.
