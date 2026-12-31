@@ -1,12 +1,12 @@
 //! The pages of the window, and the current network.
 
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex},
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 use vicinity_core::{
     diagnosis::Health,
@@ -24,17 +24,26 @@ use crate::{
 };
 
 /// The width that shows the name of the network in most cases.
-pub const WIDTH: f32 = 220.;
+const WIDTH: Pixels = px(220.);
+/// The width that shows the number of the devices next to a badge. A large text
+/// needs more space.
+const ROW_WIDTH: Rems = rems(11.5);
+
+/// Returns the width of the sidebar.
+pub fn width(window: &Window) -> Pixels {
+    WIDTH.max(ROW_WIDTH.to_pixels(window.rem_size()))
+}
 
 impl Page {
     /// The pages in the order of the sidebar.
-    pub const ALL: [Self; 3] = [Self::Diagnosis, Self::Devices, Self::Wifi];
+    pub const ALL: [Self; 4] = [Self::Diagnosis, Self::Devices, Self::Wifi, Self::Interfaces];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Diagnosis => "Diagnosis",
             Self::Devices => "Devices",
             Self::Wifi => "Wi-Fi",
+            Self::Interfaces => "Interfaces",
         }
     }
 
@@ -43,17 +52,22 @@ impl Page {
             Self::Diagnosis => IconName::Activity,
             Self::Devices => IconName::MonitorSmartphone,
             Self::Wifi => IconName::Wifi,
+            Self::Interfaces => IconName::Network,
         }
     }
 }
 
 impl Shell {
-    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn render_sidebar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let pages = Page::ALL.map(|page| self.render_page_row(page, cx));
         let theme = cx.theme();
         v_flex()
             .flex_none()
-            .w(px(WIDTH))
+            .w(width(window))
             .h_full()
             .justify_between()
             .bg(theme.sidebar)
@@ -129,7 +143,7 @@ impl Shell {
                         .child(caption(format::digits(count), cx).font_features(tabular())),
                 )
             }
-            Page::Wifi => None,
+            Page::Wifi | Page::Interfaces => None,
         }
     }
 

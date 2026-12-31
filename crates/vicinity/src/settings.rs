@@ -8,6 +8,7 @@ use std::net::IpAddr;
 use gpui_kit::{App, Global, Pixels, component::Theme, px};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use vicinity_core::ports::PortScope;
 use vicinity_macos::{ScanPace, monitor::MonitorOptions};
 
 /// The key in the user defaults.
@@ -28,6 +29,10 @@ pub struct Values {
     pub pace: Pace,
     /// Whether the app scans a network again that the user already scanned.
     pub scans_automatically: bool,
+    /// Which ports a check asks.
+    pub port_scope: PortScope,
+    /// The ports of [`PortScope::Own`] as the user entered them.
+    pub own_ports: String,
     /// The size of the text in pixels.
     pub text_size: u8,
     /// Whether the window shows only the current page.
@@ -61,6 +66,8 @@ impl Default for Values {
             checks_portal: options.checks_portal,
             pace: Pace::default(),
             scans_automatically: false,
+            port_scope: PortScope::default(),
+            own_ports: String::new(),
             text_size: DEFAULT_TEXT_SIZE,
             hides_sidebar: false,
         }

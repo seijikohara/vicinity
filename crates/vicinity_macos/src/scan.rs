@@ -7,7 +7,11 @@
 //! - An echo request to all devices over IPv6. It also finds the devices without
 //!   an IPv4 address.
 //! - Bonjour and UPnP, which also return names, models, and services.
-//! - NetBIOS and the name server of the network, which return names.
+//! - WS-Discovery, which returns the names of Windows computers and the models of
+//!   printers and scanners.
+//! - NetBIOS and the name servers of the network, which return names.
+
+mod ws_discovery;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -29,6 +33,7 @@ use vicinity_core::{
         mdns::{self, ServiceBrowser},
         netbios,
         ssdp::{self, Location},
+        ws_discovery as wsd,
     },
 };
 
@@ -72,6 +77,9 @@ const DESCRIPTIONS_AT_ONCE: usize = 8;
 /// The largest number of descriptions to read. A faulty device can announce a
 /// description for each of its ports.
 const MOST_DESCRIPTIONS: usize = 256;
+/// The largest number of name servers to ask. Each silent server extends a scan
+/// by [`ANSWER_TIME`].
+const MOST_NAME_SERVERS: usize = 3;
 /// The shortest time between two reports of the progress.
 const REPORT_INTERVAL: Duration = Duration::from_millis(250);
 /// The shares of the entire progress after each step.
@@ -122,10 +130,10 @@ pub struct ScanResult {
 /// Finds the devices in `range` at the normal pace.
 ///
 /// The scan sends at most 200 messages in a second. It contacts only the devices
-/// in `range`. It also sends the questions of Bonjour and UPnP and an echo request
-/// over IPv6 to all devices of the network. It also asks each device that answers
-/// over IPv6, and each device without an IPv4 address in the address table. It
-/// asks the name server of the network for names. A scan of 254 addresses takes
+/// in `range`. It also sends the questions of Bonjour, UPnP, and WS-Discovery and an
+/// echo request over IPv6 to all devices of the network. It also asks each device that
+/// answers over IPv6, and each device without an IPv4 address in the address table. It
+/// asks the name servers of the network for names. A scan of 254 addresses takes
 /// about 7 seconds, and a scan of 1,022 addresses takes about 15 seconds.
 ///
 /// A canceled scan returns the devices so far with [`Coverage::Canceled`].
@@ -172,6 +180,9 @@ pub fn scan_at(
 struct Endpoints {
     bonjour: SocketAddr,
     upnp: SocketAddr,
+    ws_discovery: SocketAddr,
+    /// The scan adds the number of the interface.
+    ws_discovery_ipv6: SocketAddr,
     netbios_port: u16,
     dns_port: u16,
     /// Whether to also read the announcements that devices send to all others.
@@ -183,6 +194,8 @@ impl Default for Endpoints {
         Self {
             bonjour: mdns::GROUP,
             upnp: ssdp::GROUP,
+            ws_discovery: SocketAddr::new(wsd::GROUP, wsd::PORT),
+            ws_discovery_ipv6: SocketAddr::new(wsd::GROUP_IPV6, wsd::PORT),
             netbios_port: netbios::PORT,
             dns_port: lookup::PORT,
             reads_announcements: true,
@@ -362,6 +375,8 @@ impl Scan<'_> {
         thread::scope(|scope| {
             let bonjour = scope.spawn(|| self.ask_bonjour(reports));
             let upnp = scope.spawn(|| self.ask_upnp(reports));
+            let ws_discovery =
+                scope.spawn(|| self.ask_ws_discovery(reports, || neighbors(self.interface.index)));
             scope.spawn(|| self.ask_ipv6(reports));
             let echo = EchoSocket::open(self.range.first().into(), Some(self.interface.index))?;
             self.sweep(&echo, reports, known)?;
@@ -371,11 +386,13 @@ impl Scan<'_> {
             let mut addresses = addresses_to_name(&lock(known).all);
             addresses.retain(|address| !self.interface.is_own_address(*address));
             thread::scope(|scope| {
-                scope.spawn(|| self.ask_name_server(&addresses, reports));
+                scope.spawn(|| {
+                    self.ask_name_servers(&addresses, reports, || neighbors(self.interface.index));
+                });
                 self.ask_netbios(&addresses, reports);
             });
             report(reports, Report::Progress(NAMES_SHARE));
-            for method in [bonjour, upnp] {
+            for method in [bonjour, upnp, ws_discovery] {
                 match method.join() {
                     Ok(result) => result?,
                     Err(panic) => std::panic::resume_unwind(panic),
@@ -756,11 +773,15 @@ impl Scan<'_> {
     /// Opens a socket that sends to all devices of the interface in `group`.
     fn group_socket(&self, group: SocketAddr) -> io::Result<Socket> {
         let index = self.interface.index;
-        let socket = datagram_socket(Domain::IPV4, Protocol::UDP, Some(index))?;
-        if let Some(network) = self.interface.ipv4.first()
-            && group.ip().is_multicast()
-        {
-            socket.set_multicast_if_v4(&network.address)?;
+        let socket = datagram_socket(Domain::for_address(group), Protocol::UDP, Some(index))?;
+        match (group.ip(), self.interface.ipv4.first()) {
+            (IpAddr::V4(group), Some(network)) if group.is_multicast() => {
+                socket.set_multicast_if_v4(&network.address)?;
+            }
+            (IpAddr::V6(group), _) if group.is_multicast() => {
+                socket.set_multicast_if_v6(index)?;
+            }
+            _ => {}
         }
         Ok(socket)
     }
@@ -816,8 +837,18 @@ impl Scan<'_> {
                 break;
             }
             thread::scope(|scope| {
-                for location in group {
-                    scope.spawn(|| self.read_description(location, reports));
+                let threads: Vec<_> = group
+                    .iter()
+                    .map(|location| scope.spawn(|| self.read_description(location)))
+                    .collect();
+                // The first description of a device sets its name, so the reports
+                // follow the ports and not the speed of the answers.
+                for thread in threads {
+                    match thread.join() {
+                        Ok(Some(description)) => report(reports, Report::Found(description)),
+                        Ok(None) => {}
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    }
                 }
             });
         }
@@ -829,23 +860,24 @@ impl Scan<'_> {
         matches!(address, IpAddr::V4(address) if self.range.contains(address))
     }
 
-    fn read_description(&self, location: &Location, reports: &Reports) {
+    fn read_description(&self, location: &Location) -> Option<Observation> {
         if !self.may_send() {
-            return;
+            return None;
         }
         let host = location.server.to_string();
-        let page = web::fetch(location.server, &host, &location.path, DESCRIPTION_TIMEOUT);
-        let Ok(page) = page else {
-            return;
-        };
-        if let Ok(description) = ssdp::parse_description(&String::from_utf8_lossy(&page.body)) {
-            let address = location.server.ip();
-            let upnp = Observation::Upnp {
-                address,
-                description,
-            };
-            report(reports, Report::Found(upnp));
-        }
+        let page = web::fetch(
+            location.server,
+            Some(self.interface.index),
+            &host,
+            &location.path,
+            DESCRIPTION_TIMEOUT,
+        );
+        let description =
+            ssdp::parse_description(&String::from_utf8_lossy(&page.ok()?.body)).ok()?;
+        Some(Observation::Upnp {
+            address: location.server.ip(),
+            description,
+        })
     }
 
     /// Asks each device in the range for its Windows name.
@@ -873,17 +905,49 @@ impl Scan<'_> {
         }
     }
 
-    /// Asks the name server of the network for the names of the devices.
-    fn ask_name_server(&self, addresses: &[IpAddr], reports: &Reports) {
-        let server =
-            self.interface.dns_servers.iter().copied().find(|server| {
-                self.interface.contains(*server) && lookup::is_local_server(*server)
-            });
-        let Some(server) = server else {
-            return;
-        };
+    /// Asks the name servers of the network for the names of the devices. Each
+    /// server gets only the questions that the previous servers could not answer.
+    /// `table` returns the address table of macOS.
+    fn ask_name_servers(
+        &self,
+        addresses: &[IpAddr],
+        reports: &Reports,
+        table: impl Fn() -> io::Result<Vec<Neighbor>>,
+    ) {
+        let servers = self.interface.dns_servers.iter().copied();
+        let servers = servers
+            .filter(|server| self.interface.contains(*server) && lookup::is_local_server(*server));
+        let table = table().unwrap_or_else(|error| {
+            log::info!("the address table is not available: {error}");
+            Vec::new()
+        });
+        let mut addresses = addresses.to_vec();
+        // All servers together get at most one question for each address of the
+        // largest scan.
+        let mut questions = LARGEST_SCAN as usize;
+        for server in name_servers_to_ask(servers, &table) {
+            addresses.truncate(questions);
+            if addresses.is_empty() || self.control.is_canceled() {
+                break;
+            }
+            questions -= addresses.len();
+            match self.ask_name_server(server, &addresses, reports) {
+                Ok(named) => addresses.retain(|address| !named.contains(address)),
+                Err(error) => log::info!("a name server is not available: {error}"),
+            }
+        }
+    }
+
+    /// Asks one name server, and returns the addresses with a name.
+    fn ask_name_server(
+        &self,
+        server: IpAddr,
+        addresses: &[IpAddr],
+        reports: &Reports,
+    ) -> io::Result<HashSet<IpAddr>> {
         let server = socket_address(server, self.endpoints.dns_port, self.interface.index);
-        let result = self.ask_each(
+        let named = Mutex::new(HashSet::new());
+        self.ask_each(
             addresses,
             |index, address| {
                 let question = Question {
@@ -904,13 +968,12 @@ impl Scan<'_> {
                         RecordData::Pointer(name) => Some(name.to_string()),
                         _ => None,
                     })?;
+                lock(&named).insert(address);
                 Some(Observation::ReverseName { address, name })
             },
             reports,
-        );
-        if let Err(error) = result {
-            log::info!("the names of the name server are not available: {error}");
-        }
+        )?;
+        Ok(named.into_inner().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Sends a question for each address, and reads the answers. `question`
@@ -985,6 +1048,20 @@ fn addresses_to_name(known: &BTreeSet<IpAddr>) -> Vec<IpAddr> {
     // The set has the IPv4 addresses before the IPv6 addresses.
     let addresses = known.iter().filter(has_name).copied();
     addresses.take(LARGEST_SCAN as usize).collect()
+}
+
+/// Selects the name servers for the questions, in the order of `servers`. A
+/// router often announces an IPv4 and an IPv6 address for the same name server,
+/// so each device in `table` gets the questions only once.
+fn name_servers_to_ask(servers: impl Iterator<Item = IpAddr>, table: &[Neighbor]) -> Vec<IpAddr> {
+    let mut macs = HashSet::new();
+    servers
+        .filter(|server| {
+            let entry = table.iter().find(|entry| entry.address == *server);
+            entry.is_none_or(|entry| macs.insert(entry.mac))
+        })
+        .take(MOST_NAME_SERVERS)
+        .collect()
 }
 
 /// The result of the requests over IPv6.
@@ -1064,10 +1141,10 @@ mod tests {
         },
     };
 
-    use vicinity_core::network::{Ipv4Network, Ipv6Network};
+    use vicinity_core::network::Ipv4Network;
 
-    use super::*;
-    use crate::testing::loopback;
+    use super::{ws_discovery::tests::probe_matches, *};
+    use crate::testing::{ipv6_loopback, loopback};
 
     /// A network in which some addresses answer. No message leaves the test.
     struct FakeNetwork {
@@ -1292,14 +1369,6 @@ mod tests {
         assert!(matches!(result, Err(Error::Io(_))));
         network.error = Some(libc::EHOSTDOWN);
         assert!(sweep(&network, 6, &Control::default()).is_ok());
-    }
-
-    /// Returns the loopback interface with `address` as the address of this Mac.
-    fn ipv6_loopback(address: &str) -> Interface {
-        Interface {
-            ipv6: vec![Ipv6Network::new(address.parse().unwrap(), 64).unwrap()],
-            ..loopback()
-        }
     }
 
     fn find_over_ipv6(
@@ -1629,10 +1698,16 @@ mod tests {
                 let record = encode_record(host, RecordKind::Ptr, &name);
                 Some(encode_answer([question[0], question[1]], &[record]))
             });
+            let ws_discovery = serve(|_| {
+                let types = "wsdp:Device pub:Computer";
+                Some(probe_matches(&[("urn:uuid:1", types, "")]))
+            });
             Self {
                 endpoints: Endpoints {
                     bonjour,
                     upnp,
+                    ws_discovery,
+                    ws_discovery_ipv6: ws_discovery,
                     netbios_port: netbios.port(),
                     dns_port: dns.port(),
                     reads_announcements: false,
@@ -1676,6 +1751,7 @@ mod tests {
         assert_eq!(found.host_name.as_deref(), Some("PRN1"));
         assert_eq!(found.services.len(), 1);
         assert_eq!(found.services[0].port, Some(80));
+        assert_eq!(found.ws_discovery_types, [wsd::DeviceType::Computer]);
         assert_eq!(result.coverage, Coverage::Part(range));
         assert!(
             reports
@@ -1699,7 +1775,8 @@ mod tests {
         };
         let (sender, receiver) = mpsc::channel();
         scan.ask_netbios(&[Ipv4Addr::LOCALHOST.into()], &sender);
-        scan.ask_name_server(&[Ipv4Addr::new(127, 0, 0, 9).into()], &sender);
+        let addresses = [Ipv4Addr::new(127, 0, 0, 9).into()];
+        scan.ask_name_servers(&addresses, &sender, || Ok(Vec::new()));
         drop(sender);
         let names: Vec<_> = receiver
             .into_iter()
@@ -1710,6 +1787,146 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["PRN1-WINDOWS", "printer.example.com"]);
+    }
+
+    /// The names that a name server knows, with the last part of the address.
+    type Names = &'static [(u8, &'static str)];
+
+    /// Starts one name server at `127.0.0.1` and one at `::1`. Both use the same
+    /// port, as all name servers do. Returns the port, and counts the questions.
+    fn start_name_servers(names: [Names; 2]) -> (u16, [Arc<AtomicUsize>; 2]) {
+        let sockets = loop {
+            let first = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let port = first.local_addr().unwrap().port();
+            // Another program can use the port.
+            if let Ok(second) = UdpSocket::bind(("::1", port)) {
+                break [first, second];
+            }
+        };
+        let port = sockets[0].local_addr().unwrap().port();
+        let counts = [(); 2].map(|()| Arc::new(AtomicUsize::new(0)));
+        for ((socket, names), count) in sockets.into_iter().zip(names).zip(&counts) {
+            let count = Arc::clone(count);
+            thread::spawn(move || {
+                let mut buffer = [0; 2048];
+                while let Ok((length, client)) = socket.recv_from(&mut buffer) {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    let question = &buffer[..length];
+                    let records: Vec<_> = names
+                        .iter()
+                        .map(|(last, name)| (format!("{last}.0.0.127.in-addr.arpa"), name))
+                        .filter(|(host, _)| {
+                            let host = encode_name(host);
+                            question.windows(host.len()).any(|part| part == host)
+                        })
+                        .map(|(host, name)| {
+                            encode_record(&host, RecordKind::Ptr, &encode_name(name))
+                        })
+                        .collect();
+                    let answer = encode_answer([question[0], question[1]], &records);
+                    socket.send_to(&answer, client).unwrap();
+                }
+            });
+        }
+        (port, counts)
+    }
+
+    /// Asks both name servers for the names of 127.0.0.7 to 127.0.0.9. Returns
+    /// the names, and the number of questions to each server.
+    fn ask_name_servers(names: [Names; 2], table: &[Neighbor]) -> (Vec<String>, [usize; 2]) {
+        let addresses = [7, 8, 9].map(|last| Ipv4Addr::new(127, 0, 0, last).into());
+        ask_name_servers_for(&addresses, names, table)
+    }
+
+    fn ask_name_servers_for(
+        addresses: &[IpAddr],
+        names: [Names; 2],
+        table: &[Neighbor],
+    ) -> (Vec<String>, [usize; 2]) {
+        let (port, counts) = start_name_servers(names);
+        let mut interface = ipv6_loopback("::9");
+        interface.dns_servers = vec![
+            // Nobody answers at the address of a public server.
+            Ipv4Addr::new(192, 0, 2, 53).into(),
+            Ipv4Addr::LOCALHOST.into(),
+            Ipv6Addr::LOCALHOST.into(),
+        ];
+        let scan = Scan {
+            interface: &interface,
+            range: interface.ipv4[0].default_range(),
+            control: &Control::default(),
+            endpoints: Endpoints {
+                dns_port: port,
+                ..Endpoints::default()
+            },
+            pacer: Pacer::new(MESSAGES_PER_SECOND * 10),
+        };
+        let (sender, receiver) = mpsc::channel();
+        scan.ask_name_servers(addresses, &sender, || Ok(table.to_vec()));
+        drop(sender);
+        let names = receiver.into_iter().map(|report| match report {
+            Report::Found(Observation::ReverseName { address, name }) => {
+                format!("{address} {name}")
+            }
+            _ => panic!("an unexpected report"),
+        });
+        let names = names.collect();
+        (names, counts.map(|count| count.load(Ordering::Relaxed)))
+    }
+
+    #[test]
+    fn asks_the_next_name_server_only_for_the_missing_names() {
+        let own: Names = &[(9, "printer.example.com")];
+        let router: Names = &[(8, "laptop.example.com"), (9, "dhcp-9.example.com")];
+        let (names, questions) = ask_name_servers([own, router], &[]);
+        assert_eq!(
+            names,
+            [
+                "127.0.0.9 printer.example.com",
+                "127.0.0.8 laptop.example.com"
+            ]
+        );
+        assert_eq!(questions, [3, 2]);
+
+        // A server that knows all names is enough.
+        let all: Names = &[(7, "a.example"), (8, "b.example"), (9, "c.example")];
+        let (names, questions) = ask_name_servers([all, router], &[]);
+        assert_eq!(names.len(), 3);
+        assert_eq!(questions, [3, 0]);
+    }
+
+    #[test]
+    fn asks_a_name_server_with_two_addresses_once() {
+        let neighbor = |address, last| Neighbor {
+            address,
+            mac: MacAddress::new([0x00, 0x03, 0x93, 0, 0, last]),
+        };
+        let table = |last| {
+            [
+                neighbor(Ipv4Addr::LOCALHOST.into(), 1),
+                neighbor(Ipv6Addr::LOCALHOST.into(), last),
+            ]
+        };
+        assert_eq!(ask_name_servers([&[], &[]], &table(1)).1, [3, 0]);
+        assert_eq!(ask_name_servers([&[], &[]], &table(2)).1, [3, 3]);
+    }
+
+    #[test]
+    fn limits_the_questions_to_all_name_servers_together() {
+        let first = Ipv4Addr::new(127, 1, 0, 0).to_bits();
+        let addresses: Vec<_> = (first..first + LARGEST_SCAN - 2)
+            .map(|address| Ipv4Addr::from_bits(address).into())
+            .collect();
+        let (_, questions) = ask_name_servers_for(&addresses, [&[], &[]], &[]);
+        assert_eq!(questions, [addresses.len(), 2]);
+    }
+
+    #[test]
+    fn limits_the_number_of_name_servers() {
+        let server = |last| IpAddr::from([127, 0, 0, last]);
+        let servers: Vec<_> = (1..=9).map(server).collect();
+        let selected = name_servers_to_ask(servers.iter().copied(), &[]);
+        assert_eq!(selected, servers[..MOST_NAME_SERVERS]);
     }
 
     /// Sends endless answers with invented devices to the first client.
@@ -1771,6 +1988,83 @@ mod tests {
     }
 
     #[test]
+    fn reports_the_upnp_descriptions_of_a_device_in_a_fixed_order() {
+        // The device at the lower port needs more time for its answer.
+        let mut servers = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        servers.sort_by_key(|server| server.local_addr().unwrap());
+        let locations = servers
+            .each_ref()
+            .map(|server| server.local_addr().unwrap());
+        let answers = [("First", POLL_INTERVAL * 3), ("Second", Duration::ZERO)];
+        for (server, (name, delay)) in servers.into_iter().zip(answers) {
+            thread::spawn(move || {
+                let (mut stream, _) = server.accept().unwrap();
+                _ = stream.read(&mut [0; 1024]).unwrap();
+                thread::sleep(delay);
+                let body =
+                    format!("<root><device><friendlyName>{name}</friendlyName></device></root>");
+                write!(stream, "HTTP/1.1 200 OK\r\n\r\n{body}").unwrap();
+            });
+        }
+        let searches = AtomicUsize::new(0);
+        let mut endpoints = FakeDevice::start().endpoints;
+        endpoints.upnp = serve(move |_| {
+            let location = locations[searches.fetch_add(1, Ordering::Relaxed) % 2];
+            Some(format!("HTTP/1.1 200 OK\r\nLOCATION: http://{location}/\r\n\r\n").into_bytes())
+        });
+        let interface = loopback();
+        let scan = Scan {
+            interface: &interface,
+            range: interface.ipv4[0].default_range(),
+            control: &Control::default(),
+            endpoints,
+            pacer: Pacer::new(MESSAGES_PER_SECOND),
+        };
+        let (sender, receiver) = mpsc::channel();
+        scan.ask_upnp(&sender).unwrap();
+        drop(sender);
+        let names: Vec<_> = receiver
+            .into_iter()
+            .map(|report| match report {
+                Report::Found(Observation::Upnp { description, .. }) => description.name.unwrap(),
+                _ => panic!("an unexpected report"),
+            })
+            .collect();
+        assert_eq!(names, ["First", "Second"]);
+    }
+
+    #[test]
+    fn reads_a_description_only_through_the_interface_of_the_scan() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let location = format!("http://{}/", server.local_addr().unwrap());
+        let location = Location::parse(&location).unwrap();
+        thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                _ = stream.read(&mut [0; 1024]).unwrap();
+                write!(stream, "HTTP/1.1 200 OK\r\n\r\n<root><device/></root>").unwrap();
+            }
+        });
+        let read = |index| {
+            let interface = Interface {
+                index,
+                ..loopback()
+            };
+            let scan = Scan {
+                interface: &interface,
+                range: interface.ipv4[0].default_range(),
+                control: &Control::default(),
+                endpoints: Endpoints::default(),
+                pacer: Pacer::new(MESSAGES_PER_SECOND),
+            };
+            scan.read_description(&location).is_some()
+        };
+        assert!(read(loopback().index));
+        // No interface has the number, so macOS sends nothing.
+        assert!(!read(u32::MAX));
+    }
+
+    #[test]
     fn contacts_only_the_devices_in_the_range() {
         let device = FakeDevice::start();
         let interface = loopback();
@@ -1792,10 +2086,11 @@ mod tests {
             // The device .1 answers all questions.
             scan.ask_netbios(&[Ipv4Addr::LOCALHOST.into()], &sender);
             scan.ask_upnp(&sender).unwrap();
+            scan.ask_ws_discovery(&sender, || Ok(Vec::new())).unwrap();
             drop(sender);
             receiver.into_iter().count()
         };
-        assert_eq!(reports(1), 2);
+        assert_eq!(reports(1), 3);
         assert_eq!(reports(2), 0);
     }
 

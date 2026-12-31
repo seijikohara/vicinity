@@ -219,7 +219,7 @@ fn was_asleep(latest_round: Duration, round: Duration) -> bool {
 
 /// Returns the time since an arbitrary moment. The time continues while this Mac
 /// is asleep, but the time of [`Instant`] stops.
-fn continuous_time() -> Duration {
+pub(crate) fn continuous_time() -> Duration {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

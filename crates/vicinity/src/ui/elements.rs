@@ -2,13 +2,13 @@
 
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Div, Hsla, InteractiveElement, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
+    Rems, Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, spinner::Spinner, v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative, transparent_black,
+    px, relative, rems, transparent_black,
 };
 
 use super::notices;
@@ -20,7 +20,7 @@ use crate::{
 /// The widest line of an explanation.
 const EXPLANATION_WIDTH: f32 = 440.;
 /// The width of the names in a list of facts.
-const FACT_NAME_WIDTH: f32 = 96.;
+const FACT_NAME_WIDTH: Rems = rems(6.);
 
 /// Lets the Tab key reach an element, and shows a border around the element with
 /// the keyboard focus.
@@ -182,7 +182,7 @@ pub fn fact(name: impl Into<SharedString>, value: impl IntoElement, cx: &App) ->
         .child(
             div()
                 .flex_none()
-                .w(px(FACT_NAME_WIDTH))
+                .w(FACT_NAME_WIDTH)
                 .text_color(cx.theme().muted_foreground)
                 .child(name.into()),
         )

@@ -2,20 +2,22 @@
 //!
 //! The tests and the pictures replace the access, so they send nothing.
 
-use std::{any::Any, net::IpAddr};
+use std::any::Any;
 
 use futures_channel::{mpsc::UnboundedReceiver, oneshot};
 use vicinity_core::{
     MacAddress,
     channel::Band,
+    identification::Identification,
+    interfaces::InterfaceReading,
     inventory::NetworkId,
     network::{Interface, NetworkConfiguration, ScanRange},
-    ports::{COMMON_PORTS, Port},
+    ports::Port,
     speed::Speed,
     wifi::WifiNetwork,
 };
 use vicinity_macos::{
-    Control, Error, PortEvent, ScanPace, ScanProgress, ScanResult, SpeedTest,
+    Control, Error, PortEvent, ScanPace, ScanProgress, ScanResult, SelectedDevice, SpeedTest,
     configuration::configuration,
     local_network,
     location::{LocationAccess, LocationPermission},
@@ -50,6 +52,13 @@ pub trait Engine: Send + Sync + 'static {
     /// Returns an error if macOS does not return the configuration.
     fn configuration(&self) -> Result<NetworkConfiguration, Error>;
 
+    /// Returns all interfaces of this Mac with their counters.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if macOS does not return the interfaces.
+    fn interfaces(&self) -> Result<InterfaceReading, Error>;
+
     /// Identifies the network of an interface without a scan.
     fn network(&self, interface: &Interface) -> Option<NetworkId>;
 
@@ -65,20 +74,32 @@ pub trait Engine: Send + Sync + 'static {
         on_progress: &mut dyn FnMut(ScanProgress),
     ) -> Result<ScanResult, Error>;
 
-    /// Asks the device with the hardware address `mac` for the ports that devices
-    /// use most.
+    /// Finds out which ports of a device accept connections.
     ///
     /// # Errors
     ///
     /// See [`vicinity_macos::check_ports`].
     fn check_ports(
         &self,
-        interface: &Interface,
-        address: IpAddr,
-        mac: Option<MacAddress>,
+        device: &SelectedDevice,
+        ports: &[u16],
+        skipped: usize,
         control: &Control,
         on_event: &mut dyn FnMut(PortEvent),
     ) -> Result<Vec<Port>, Error>;
+
+    /// Asks open ports of a device which services they offer.
+    ///
+    /// # Errors
+    ///
+    /// See [`vicinity_macos::identify_services`].
+    fn identify_services(
+        &self,
+        device: &SelectedDevice,
+        ports: &[u16],
+        control: &Control,
+        on_result: &mut dyn FnMut(u16, Identification),
+    ) -> Result<(), Error>;
 
     /// Asks a sleeping device to wake up.
     ///
@@ -172,6 +193,10 @@ impl Engine for SystemEngine {
         configuration()
     }
 
+    fn interfaces(&self) -> Result<InterfaceReading, Error> {
+        vicinity_macos::interfaces()
+    }
+
     fn network(&self, interface: &Interface) -> Option<NetworkId> {
         let neighbors = vicinity_macos::neighbors(interface.index)
             .inspect_err(|error| log::warn!("the address table is not available: {error}"))
@@ -195,13 +220,23 @@ impl Engine for SystemEngine {
 
     fn check_ports(
         &self,
-        interface: &Interface,
-        address: IpAddr,
-        mac: Option<MacAddress>,
+        device: &SelectedDevice,
+        ports: &[u16],
+        skipped: usize,
         control: &Control,
         on_event: &mut dyn FnMut(PortEvent),
     ) -> Result<Vec<Port>, Error> {
-        vicinity_macos::check_ports(interface, address, mac, &COMMON_PORTS, control, on_event)
+        vicinity_macos::check_ports(device, ports, skipped, control, on_event)
+    }
+
+    fn identify_services(
+        &self,
+        device: &SelectedDevice,
+        ports: &[u16],
+        control: &Control,
+        on_result: &mut dyn FnMut(u16, Identification),
+    ) -> Result<(), Error> {
+        vicinity_macos::identify_services(device, ports, control, on_result)
     }
 
     fn wake(&self, interface: &Interface, device: MacAddress) -> Result<(), Error> {

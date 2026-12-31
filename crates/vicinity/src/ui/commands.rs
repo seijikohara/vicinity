@@ -6,8 +6,8 @@ use super::palette::{self, Entry};
 use crate::{
     actions::{
         About, CopyReport, ExportDevices, Find, LargerText, MarkAllKnown, OpenWebsite, Refresh,
-        ResetTextSize, SelectRange, ShowDevices, ShowDiagnosis, ShowSettings, ShowWifi,
-        SmallerText, StopScan, TogglePause, ToggleSidebar,
+        ResetTextSize, SelectRange, ShowDevices, ShowDiagnosis, ShowInterfaces, ShowSettings,
+        ShowWifi, SmallerText, StopScan, TogglePause, ToggleSidebar,
     },
     assets::IconName,
     format,
@@ -57,6 +57,7 @@ fn commands() -> Vec<Entry> {
             ShowDevices,
         ),
         Entry::action(PAGES, IconName::Wifi, "Show Wi-Fi", ShowWifi),
+        Entry::action(PAGES, IconName::Network, "Show interfaces", ShowInterfaces),
         Entry::action(PAGES, IconName::Search, "Find in the page", Find),
         Entry::action(
             NETWORK,

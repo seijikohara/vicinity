@@ -11,3 +11,4 @@ pub mod mdns;
 pub mod netbios;
 pub mod ssdp;
 pub mod wake;
+pub mod ws_discovery;

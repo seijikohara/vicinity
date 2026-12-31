@@ -1,5 +1,7 @@
 //! Texts for numbers and times.
 
+use std::time::Duration;
+
 use jiff::{Timestamp, tz::TimeZone};
 
 const MINUTE: i64 = 60;
@@ -50,6 +52,11 @@ pub fn date_time(time: Timestamp) -> String {
     date_with("%-d %B %Y, %H:%M", time.as_second(), &TimeZone::system())
 }
 
+/// Returns the complete date, such as "12 March 2026".
+pub fn date(time: Timestamp) -> String {
+    date_with("%-d %B %Y", time.as_second(), &TimeZone::system())
+}
+
 /// Returns the time of the day, such as "14:05:09".
 pub fn clock(time: Timestamp) -> String {
     date_with("%H:%M:%S", time.as_second(), &TimeZone::system())
@@ -63,6 +70,21 @@ fn date_with(format: &str, time: i64, zone: &TimeZone) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+/// Describes how long an operation still takes, such as "about 3 min left".
+pub fn time_left(time: Duration) -> String {
+    /// The largest number of seconds before the text changes to minutes.
+    const MOST_SECONDS: u64 = 90;
+    // A rounded estimate changes less often.
+    const STEP: u64 = 5;
+    let seconds = time.as_secs().max(1);
+    if seconds <= MOST_SECONDS {
+        format!("about {} s left", seconds.next_multiple_of(STEP))
+    } else {
+        let minutes = seconds.div_ceil(MINUTE.unsigned_abs());
+        format!("about {minutes} min left")
+    }
 }
 
 /// Returns a number with its noun, such as "1 device" or "2 devices".
@@ -88,6 +110,27 @@ pub fn digits(number: usize) -> String {
         text.push(digit);
     }
     text
+}
+
+/// Returns an amount of data with the decimal units of macOS, such as "4.3 GB".
+pub fn bytes(number: u64) -> String {
+    const UNITS: [&str; 5] = ["kB", "MB", "GB", "TB", "PB"];
+    const STEP: f64 = 1_000.;
+    /// One decimal place shows each larger number as 1,000.0.
+    const ALMOST_STEP: f64 = 999.95;
+    if number < 1_000 {
+        return count(number as usize, "byte");
+    }
+    let mut value = number as f64 / STEP;
+    let mut units = UNITS.into_iter();
+    let mut unit = units.next().unwrap_or_default();
+    while value >= ALMOST_STEP
+        && let Some(larger) = units.next()
+    {
+        value /= STEP;
+        unit = larger;
+    }
+    format!("{value:.1} {unit}")
 }
 
 #[cfg(test)]
@@ -133,12 +176,34 @@ mod tests {
     }
 
     #[test]
+    fn a_long_operation_has_an_estimate() {
+        let left = |seconds| time_left(Duration::from_secs(seconds));
+        assert_eq!(left(0), "about 5 s left");
+        assert_eq!(left(42), "about 45 s left");
+        assert_eq!(left(90), "about 90 s left");
+        assert_eq!(left(91), "about 2 min left");
+        assert_eq!(left(600), "about 10 min left");
+    }
+
+    #[test]
     fn numbers_have_a_noun() {
         assert_eq!(count(0, "device"), "0 devices");
         assert_eq!(count(1, "device"), "1 device");
         assert_eq!(count(12_345, "address"), "12,345 addresses");
         assert_eq!(count(3, "day"), "3 days");
         assert_eq!(count(2, "reply"), "2 replies");
+    }
+
+    #[test]
+    fn data_has_a_suitable_unit() {
+        assert_eq!(bytes(0), "0 bytes");
+        assert_eq!(bytes(1), "1 byte");
+        assert_eq!(bytes(999), "999 bytes");
+        assert_eq!(bytes(1_500), "1.5 kB");
+        assert_eq!(bytes(999_949), "999.9 kB");
+        assert_eq!(bytes(999_960), "1.0 MB");
+        assert_eq!(bytes(7 << 32), "30.1 GB");
+        assert_eq!(bytes(u64::MAX), "18446.7 PB");
     }
 
     #[test]

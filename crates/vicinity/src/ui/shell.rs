@@ -15,17 +15,17 @@ use super::{
     commands, dialogs,
     elements::copy,
     notices,
-    pages::{DevicesPage, DiagnosisPage, WifiPage},
+    pages::{DevicesPage, DiagnosisPage, InterfacesPage, WifiPage},
 };
 use crate::{
     actions::{
         About, CloseWindow, CopyReport, ExportDevices, Find, LargerText, MarkAllKnown, Minimize,
         Quit, Refresh, ResetTextSize, SelectRange, ShowCommands, ShowDevices, ShowDiagnosis,
-        ShowSettings, ShowWifi, SmallerText, StopScan, TogglePause, ToggleSidebar, WINDOW_CONTEXT,
-        Zoom,
+        ShowInterfaces, ShowSettings, ShowWifi, SmallerText, StopScan, TogglePause, ToggleSidebar,
+        WINDOW_CONTEXT, Zoom,
     },
     engine::Engine,
-    model::{Connection, Devices, DevicesEvent, SpeedMeter, Storage, Wifi, report},
+    model::{Connection, Devices, DevicesEvent, Interfaces, SpeedMeter, Storage, Wifi, report},
     settings::{Settings, Values},
     theme,
 };
@@ -40,6 +40,7 @@ pub enum Page {
     Diagnosis,
     Devices,
     Wifi,
+    Interfaces,
 }
 
 /// The content of the window.
@@ -49,10 +50,12 @@ pub struct Shell {
     pub(super) connection: Entity<Connection>,
     pub(super) devices: Entity<Devices>,
     pub(super) wifi: Entity<Wifi>,
+    interfaces: Entity<Interfaces>,
     speed: Entity<SpeedMeter>,
     diagnosis_page: Entity<DiagnosisPage>,
     devices_page: Entity<DevicesPage>,
     wifi_page: Entity<WifiPage>,
+    interfaces_page: Entity<InterfacesPage>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -73,6 +76,7 @@ impl Shell {
         let connection = cx.new(|cx| Connection::new(engine.clone(), cx));
         let devices = cx.new(|cx| Devices::new(engine.clone(), storage, connection.clone(), cx));
         let speed = cx.new(|cx| SpeedMeter::new(engine.clone(), connection.clone(), cx));
+        let interfaces = cx.new(|_| Interfaces::new(engine.clone()));
         let wifi = cx.new(|cx| Wifi::new(engine, connection.clone(), cx));
         connection.update(cx, Connection::start);
         let subscriptions = vec![
@@ -83,6 +87,9 @@ impl Shell {
             cx.observe(&connection, |_, _, cx| cx.notify()),
             cx.observe(&devices, |_, _, cx| cx.notify()),
             cx.observe(&wifi, |_, _, cx| cx.notify()),
+            cx.observe_window_visibility(window, |this, _, window, cx| {
+                this.update_interfaces(window, cx);
+            }),
             cx.subscribe_in(&devices, window, |_, _, event, window, cx| match event {
                 DevicesEvent::Done { title, message } => {
                     notices::done(title.clone(), message.clone(), window, cx);
@@ -100,9 +107,11 @@ impl Shell {
             diagnosis_page: cx.new(|cx| DiagnosisPage::new(connection.clone(), speed.clone(), cx)),
             devices_page: cx.new(|cx| DevicesPage::new(devices.clone(), window, cx)),
             wifi_page: cx.new(|cx| WifiPage::new(wifi.clone(), window, cx)),
+            interfaces_page: cx.new(|cx| InterfacesPage::new(interfaces.clone(), cx)),
             connection,
             devices,
             wifi,
+            interfaces,
             speed,
             _subscriptions: subscriptions,
         }
@@ -134,6 +143,7 @@ impl Shell {
         self.page = page;
         self.wifi
             .update(cx, |wifi, cx| wifi.set_visible(page == Page::Wifi, cx));
+        self.update_interfaces(window, cx);
         if page == Page::Devices {
             self.devices.update(cx, Devices::visit);
         }
@@ -141,9 +151,22 @@ impl Shell {
         cx.notify();
     }
 
+    /// Reads the interfaces only while the user sees their page. A minimized or
+    /// covered window needs no values.
+    fn update_interfaces(&self, window: &Window, cx: &mut Context<Self>) {
+        let is_visible = self.page == Page::Interfaces && window.is_visible();
+        self.interfaces
+            .update(cx, |interfaces, cx| interfaces.set_visible(is_visible, cx));
+    }
+
     #[cfg(test)]
     pub(super) fn devices_page(&self) -> &Entity<DevicesPage> {
         &self.devices_page
+    }
+
+    #[cfg(test)]
+    pub(super) fn interfaces(&self) -> &Entity<Interfaces> {
+        &self.interfaces
     }
 
     #[cfg(test)]
@@ -156,6 +179,7 @@ impl Shell {
             Page::Diagnosis => self.diagnosis_page.focus_handle(cx),
             Page::Devices => self.devices_page.focus_handle(cx),
             Page::Wifi => self.wifi_page.focus_handle(cx),
+            Page::Interfaces => self.interfaces_page.focus_handle(cx),
         }
     }
 
@@ -164,13 +188,14 @@ impl Shell {
             Page::Diagnosis => self.diagnosis_page.clone().into(),
             Page::Devices => self.devices_page.clone().into(),
             Page::Wifi => self.wifi_page.clone().into(),
+            Page::Interfaces => self.interfaces_page.clone().into(),
         }
     }
 
     /// Returns the search field of the page.
     pub(super) fn search<'a>(&'a self, cx: &'a App) -> Option<&'a Entity<InputState>> {
         match self.page {
-            Page::Diagnosis => None,
+            Page::Diagnosis | Page::Interfaces => None,
             Page::Devices => Some(self.devices_page.read(cx).search()),
             Page::Wifi => Some(self.wifi_page.read(cx).search()),
         }
@@ -182,6 +207,7 @@ impl Shell {
             Page::Diagnosis => self.connection.update(cx, Connection::start),
             Page::Devices => self.devices.update(cx, Devices::start_scan),
             Page::Wifi => self.wifi.update(cx, Wifi::start_scan),
+            Page::Interfaces => self.interfaces.update(cx, Interfaces::read),
         }
     }
 
@@ -273,6 +299,9 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ShowWifi, window, cx| {
                 this.show(Page::Wifi, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ShowInterfaces, window, cx| {
+                this.show(Page::Interfaces, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
                 if let Some(search) = this.search(cx).cloned() {
                     search.update(cx, |search, cx| search.focus(window, cx));
@@ -295,7 +324,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let content = v_flex()
             .id("window")
@@ -312,7 +341,9 @@ impl Render for Shell {
                 .items_stretch()
                 .flex_1()
                 .min_h_0()
-                .when(shows_sidebar, |this| this.child(self.render_sidebar(cx)))
+                .when(shows_sidebar, |this| {
+                    this.child(self.render_sidebar(window, cx))
+                })
                 .child(div().flex_1().min_w_0().h_full().child(self.view())),
         )
     }

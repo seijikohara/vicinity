@@ -59,6 +59,7 @@ icons![
     Lock,
     Minus,
     MonitorSmartphone,
+    Network,
     PanelLeft,
     Pause,
     Play,

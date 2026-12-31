@@ -6,6 +6,7 @@ The guide is for people who installed Vicinity. For the installation, read the [
 - [Find the cause of a bad connection](#find-the-cause-of-a-bad-connection)
 - [Find the devices on your network](#find-the-devices-on-your-network)
 - [Choose a Wi-Fi channel](#choose-a-wi-fi-channel)
+- [See the interfaces of your Mac](#see-the-interfaces-of-your-mac)
 - [Change the settings](#change-the-settings)
 - [Change the permissions](#change-the-permissions)
 - [What Vicinity sends](#what-vicinity-sends)
@@ -15,13 +16,14 @@ The guide is for people who installed Vicinity. For the installation, read the [
 
 ## Open the pages
 
-The sidebar shows three pages:
+The sidebar shows four pages:
 
 | Page | Goal | Shortcut |
 | --- | --- | --- |
 | **Diagnosis** | [Find the cause of a bad connection](#find-the-cause-of-a-bad-connection), and measure the speed | <kbd>⌘1</kbd> |
 | **Devices** | [Find the devices on your network](#find-the-devices-on-your-network) | <kbd>⌘2</kbd> |
 | **Wi-Fi** | [Choose a Wi-Fi channel](#choose-a-wi-fi-channel) | <kbd>⌘3</kbd> |
+| **Interfaces** | [See the interfaces of your Mac](#see-the-interfaces-of-your-mac) | <kbd>⌘4</kbd> |
 
 - **Current network:** The bottom of the sidebar shows your network, the address of your Mac, and the state of a VPN.
 - **Open window:** Vicinity measures the connection only while its window is open. If you close the window, the app quits.
@@ -190,6 +192,7 @@ You can send the report to your provider or publish the report:
 - **IPv6:** A network has too many IPv6 addresses to ask each one. Vicinity therefore sends requests to all devices at once, and reads the address table of macOS.
 - **Device without an IPv4 address:** If the address table contains the device, Vicinity also sends a request to the device. The list shows the device with its IPv6 address.
 - **Several addresses:** Vicinity combines the IPv4 and IPv6 addresses with the same hardware address (MAC) to one device.
+- **Windows computers, printers, and scanners:** Vicinity asks for their types, names, manufacturers, and models with WS-Discovery. For a Windows computer, Vicinity uses only the type and the name.
 
 ### Read the list
 
@@ -242,7 +245,8 @@ Click a device to see its details:
 | Name | Enter your own name. To restore the detected name, clear the field. |
 | Kind | Select the correct kind if the estimate is wrong. **Automatic** restores the estimate. |
 | **Notes** | Your own text |
-| **Check ports** | Tries 100 common ports of the device, and lists the open ones. The device must still have the same address. |
+| **Check ports** | Tries the selected ports of the device, and lists the open ones. The device must still have the same address. |
+| **Identify services** | Asks the open ports for their products, versions, and certificates. The button appears after a check that found an open port. |
 | **Wake** | Sends a wake message to a sleeping device |
 | **Mark as known** | Removes the label **New** |
 | **Forget…** | Deletes the record of the device. A later scan can find the device again as a new device. |
@@ -252,8 +256,71 @@ Click a device to see its details:
 | **How Vicinity knows** | The methods that found the device, and the reasons for its kind |
 | **History** | The first and the last scan with the device, and the last 20 changes |
 
+- **Estimated kind:** The reasons include the types that a device announces with WS-Discovery: Windows computer, printer, or scanner. A scanner gets the kind **Printer**.
+- **File servers:** A file server can announce itself as a Windows computer. If the manufacturer is Synology or QNAP, the announcement counts for the kind **File server**. The same applies to a device that offers NFS, Time Machine, or a media server.
+- **Windows computers with shared media:** A computer that shares its media library with Windows keeps the kind **Computer**.
 - **Open ports:** For some open ports, Vicinity shows a button: **Open in Browser**, **Connect with SSH**, **Show Files in Finder**, or **Share Screen**.
 - **After a restart:** Vicinity does not store the model and the services. To see both after a restart, scan the network again.
+
+### Check the ports of a device
+
+1. Click the device in the list.
+2. Select the ports in the menu below **Check ports**.
+3. Click **Check ports**.
+
+| Selection | Ports |
+| --- | --- |
+| **Common ports** | 100 ports that devices at home and in an office use most. The selection is the default. |
+| **Ports 1 to 1,023** | The ports that the registry IANA reserves for services of a system |
+| **All ports** | All 65,535 ports |
+| **Own ports** | The ports that you enter, such as `22, 80, 8000-8100` |
+
+- **Memory:** Vicinity remembers your selection and your own ports for all devices.
+- **Order:** Vicinity checks the common ports of the selection first.
+- **Progress:** The open ports appear during the check. After two seconds, Vicinity also estimates the rest of the time.
+- **Stop:** **Stop** ends the check within one second and keeps the open ports in the list.
+- **Names:** Vicinity shows the usual service of a known port. A port without a name has no widespread purpose.
+- **Long list:** The details show at most 200 open ports.
+
+A small device can stop to answer if the device receives many connections at once. Vicinity therefore adapts the check to the device:
+
+| Situation | Reaction |
+| --- | --- |
+| Start | At most 12 connections at once, and up to 1 second for an answer |
+| The device answers without delay. | Vicinity increases the number of connections step by step, up to 64. |
+| An answer is absent, although the device answered at least half of the latest ports. | Vicinity tries the port once more. After the first 16 answers, Vicinity also halves the number of connections, down to 2. |
+| A firewall ignores the ports: 16 answers in a row are absent, and the device answered less than half of the latest ports. | Vicinity returns to 12 connections at once. |
+| Vicinity knows the response time of the device. | The time for an answer is four times the response time, from 150 milliseconds to 1 second. |
+| None of the first 200 ports answers. | Vicinity stops. To check the other ports, click **Continue anyway**. |
+| The device answered, and then 12 connections in a row do not reach the device. | Vicinity ends the check and keeps the open ports in the list. The number of checked ports does not contain the ports that Vicinity did not reach. |
+
+A firewall prolongs the check of **All ports**:
+
+- **No answer at all:** After **Continue anyway**, the check needs about 90 minutes. Vicinity waits for 1 second at each port, with 12 connections at once.
+- **At least one answer:** The check needs about 14 minutes if the device answers within 35 milliseconds. Vicinity then waits for only 150 milliseconds at each port.
+
+### Identify the services
+
+1. [Check the ports](#check-the-ports-of-a-device) of the device.
+2. Click **Identify services** below the open ports. Vicinity never identifies the services without the click.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/devices-services-dark.png">
+  <img src="images/devices-services-light.png" alt="The details of a file server with four open ports. The ports show OpenSSH 9.7, nginx 1.27, the titles of two web pages, and a self-signed certificate.">
+</picture>
+
+| Service | Result |
+| --- | --- |
+| SSH, FTP, mail, MySQL, MariaDB, VNC, or Telnet | The product and the version, such as `OpenSSH 9.7`, or the text of the service |
+| Web server | The product, the version, and the title of the page |
+| Encrypted service | The name in the certificate, the issuer, and the end of the validity. For a certificate without an end, Vicinity shows **does not expire**. |
+
+- **Origin of the texts:** The device writes the texts itself, and Vicinity does not verify the texts or the certificate.
+- **No judgment:** Vicinity does not search for vulnerabilities, old versions, or weak settings.
+- **Printer:** Vicinity sends nothing to the ports 9100 to 9107, because a printer prints each text that arrives.
+- **After another check:** A new check removes the results.
+
+[What Vicinity sends](#identify-services) lists the content of the requests.
 
 ### Understand private addresses
 
@@ -323,6 +390,80 @@ The chart explains the advice:
 > [!WARNING]
 > If your own network has no password or uses WEP or WPA, the page shows a warning. Select WPA2 or WPA3 in the settings of your router.
 
+## See the interfaces of your Mac
+
+The page **Interfaces** shows each network interface of your Mac: Wi-Fi, cables, VPNs, shared networks, and the loopback interface.
+
+- **Interval:** Vicinity reads the values every 2 seconds, and sends nothing to the network.
+- **Hidden window:** Vicinity does not read the values while the window is minimized or completely behind other windows.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/interfaces-dark.png">
+  <img src="images/interfaces-light.png" alt="The page Interfaces with four interfaces in use. The interface Wi-Fi (en0) has the label “Main connection” and shows its addresses, router, name servers, link speed, and transferred data.">
+</picture>
+
+| Goal | Action |
+| --- | --- |
+| Open or close an interface | Click its name. An interface that is not in use is closed at first. |
+| Copy one value | Click the value. The copy of an address does not contain the size of the network, such as `/24`. |
+| Copy all values of an interface as text | Click **Copy details**. |
+| Read the values immediately | Press <kbd>⌘R</kbd>. |
+
+> [!WARNING]
+> The text of **Copy details** contains private values. Remove the private values before you publish the text:
+>
+> - Your IP addresses and your hardware address (MAC)
+> - The addresses of your router and name servers
+> - Your search domains, which can include the name of your company
+
+### Read the state of an interface
+
+The interface with the label **Main connection** carries your traffic to the Internet over IPv4.
+
+| State | Meaning |
+| --- | --- |
+| **Connected** | The interface has a link and an address. |
+| **No address** | The interface has no address, or only an address that your Mac selected itself (`169.254.…` or `fe80:…`). For example, no router answered. macOS uses several interfaces with the state for its own services. |
+| **Not connected** | The interface is on, but has no link. For example, the cable is absent. |
+| **Off** | The interface is off. |
+
+### Read the values
+
+The page shows only the values that macOS knows for the interface:
+
+| Value | Meaning |
+| --- | --- |
+| **IPv4** and **IPv6** | The addresses with the size of the network and the kind of the address |
+| **Router** | The device that forwards your data to other networks |
+| **Name server** | The servers that find the addresses of websites. Your own entries in System Settings replace the servers of the network. |
+| **Search domain** | The domain that macOS adds to an incomplete host name |
+| **DHCP lease** | The end of the IPv4 address. macOS renews the lease before the end. |
+| **MAC** | The hardware address that the interface uses |
+| **Link speed** | The speed of the connection to the next device. The value of a Wi-Fi interface changes often. |
+| **MTU** | The largest packet |
+| **Received** and **Sent** | The data since the start of the interface, and the current speed |
+| **Errors** | The number of packets with an error since the start of the interface |
+
+| Kind of an address | Meaning |
+| --- | --- |
+| **Public** | The address is valid on the Internet. |
+| **Private** | The address is valid only in your network or in the network of your provider. |
+| **Temporary** | macOS replaces the IPv6 address regularly to prevent tracking. |
+| **Link-local** | The address reaches only devices on the same link. |
+| **Loopback** | The address reaches only your Mac. |
+
+- **First seconds:** The speed appears after the second reading.
+- **Restarted interface:** If an interface disappears or its counters start again, the speed is absent until the next reading.
+
+### Solve a problem of an interface
+
+A triangle marks an interface with a problem:
+
+| Message | Condition | Solution |
+| --- | --- | --- |
+| **The number of errors keeps rising** | Vicinity found new errors in at least three readings of the last minute. | Check the cable and the adapter, or move closer to the access point. |
+| **… has the same range …** | Two connected interfaces are in the same range of addresses. | Disconnect one of the two interfaces, or change the range of one network. |
+
 ## Change the settings
 
 Press <kbd>⌘,</kbd> to open the settings:
@@ -345,7 +486,7 @@ To restore the servers, click **Use the defaults**.
 
 | Permission | Purpose | Effect without the permission |
 | --- | --- | --- |
-| **Local Network** | Vicinity sends messages to your router and to the devices on your network. | The measurement of the router, the scan, **Check ports**, and **Wake** do not work. The page **Wi-Fi** and the measurements of the Internet work. |
+| **Local Network** | Vicinity sends messages to your router and to the devices on your network. | The measurement of the router, the scan, **Check ports**, **Identify services**, and **Wake** do not work. The page **Wi-Fi** and the measurements of the Internet work. |
 | **Location Services** | macOS shows the names of Wi-Fi networks only to apps that can use your location. | The names and the BSSIDs are absent, and Vicinity uses the region in System Settings as the country. The channels, the signals, and the advice work. |
 
 Vicinity does not read your position. The app uses **Location Services** only to get the names, the BSSIDs, and the country of the networks.
@@ -362,6 +503,7 @@ To change a permission later:
 ## What Vicinity sends
 
 Vicinity has no account, no telemetry, and no search for updates.
+The page **Interfaces** only reads values from macOS and sends nothing.
 
 ### During the measurements
 
@@ -396,25 +538,52 @@ A scan contacts only the addresses of your own network:
 | --- | --- |
 | Each address in the range that the toolbar shows | An echo request, at most two times |
 | All devices on your network | Questions for services with Bonjour and UPnP |
+| All devices on your network | A question for their types with WS-Discovery to port 3702 of the address `239.255.255.250`, two times. If your Mac has an IPv6 address, also to `ff02::c`, two times. |
 | All devices on your network that use IPv6 | An echo request to the address `ff02::1`, two times |
 | Each device that answers over IPv6 | An echo request |
 | Each device without an IPv4 address in the address table of macOS | An echo request over IPv6, at most two times |
 | Each device in the range that Vicinity found | A question for its NetBIOS name |
 | Each device in the range that offers a UPnP description | A request for the description |
-| A name server inside your network | Questions for the host names of the devices |
+| Each device in the range that answers with WS-Discovery | An unencrypted request (HTTP) for the name, the manufacturer, and the model. A device can receive up to 4 requests, because one device can announce several descriptions. |
+| Each device that answers with WS-Discovery over IPv6 | The same request for the name, the manufacturer, and the model. If the device with the same hardware address (MAC) also answered over IPv4 with a description, Vicinity sends no request over IPv6. |
+| The name servers inside your network | Questions for the host names of the devices |
 
-Vicinity does not send the addresses of your devices to a name server outside your network.
+- **Name servers:** Vicinity does not send the addresses of your devices to a name server outside your network.
+- **Order of the name servers:** A server that you entered in System Settings comes before the servers of the network.
+- **Several name servers:** Vicinity asks the next server only for the devices whose names the previous servers do not know. A scan asks at most 3 name servers.
+- **Descriptions:** Vicinity requests a description only from the address that answered. If the answer names another device, Vicinity does not contact the other device.
+- **VPN with the same addresses:** Vicinity requests the descriptions only through the interface of the scanned network. A device behind a VPN gets no request.
 
 ### Check ports and wake
 
-**Check ports** opens a connection to 100 common ports of the selected device:
+**Check ports** opens a connection to each selected port of the device:
 
 - **Content:** Vicinity sends no data over the connections and does not try passwords.
+- **Second try:** If a port does not answer, but the device answered at least half of the latest ports, Vicinity connects to the port once more.
+- **More than 200 open ports:** Vicinity ends each further connection with a reset. After a normal end, macOS reserves a port of your Mac for 30 seconds, and other apps could find no free port.
 - **Comparison of the device:** Your router can give the address of a device to another device. Vicinity therefore first compares the hardware address (MAC) in the address table of macOS.
 - **Missing entry:** If the table does not contain the device, Vicinity sends one echo request to the address.
 - **Another device:** Vicinity opens no connection if another device uses the address.
+- **Long check:** Vicinity compares the hardware address and the network again every minute, and after your Mac slept for a minute or longer.
 
 **Wake** sends three messages to all devices on your network. Only the selected device reacts to the messages.
+
+### Identify services
+
+After you click **Identify services**, Vicinity connects to the open ports in the list, to at most 4 ports at once:
+
+| Step | Content |
+| --- | --- |
+| Vicinity connects, and waits for 1.5 seconds. | No data. If the service sends a text, Vicinity reads the text and sends nothing. |
+| The service sends nothing. | A request for the start page (`GET /`) with the address of the device, the port, and the name `Vicinity` |
+| The port is known for encryption, such as 443 or 8443. | The same request over TLS. A mail or FTP server with encryption gets no request. |
+| The service rejects the request, because the service requires encryption. | A second connection with the same request over TLS. The port therefore gets the request two times. |
+| A port that is known for encryption has none. | The start of a TLS connection, and then a second connection with the request without encryption |
+
+- **No secrets:** Vicinity sends no passwords, no names of your devices, and no other kind of request.
+- **Limits:** Vicinity spends at most 5 seconds on each port and reads at most 256 KB from each connection. A text has at most 200 characters.
+- **Certificates:** Vicinity accepts each certificate, because the request contains no secret.
+- **Comparison of the device:** The rules of **Check ports** apply.
 
 ### Comparison of the network
 
@@ -422,7 +591,7 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 
 | Operation | Network |
 | --- | --- |
-| A scan, **Check ports**, and **Wake** | The network of the list |
+| A scan, **Check ports**, **Identify services**, and **Wake** | The network of the list |
 | A speed test | The network of the measurements |
 
 ## What Vicinity stores
@@ -461,6 +630,10 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 | **The connection of this Mac changed** | Vicinity sent nothing, because the list showed another network. Look at the current list, and try again. |
 | **Another device uses the address of this device now** | Scan the network again, and select the device in the updated list. |
 | **The device does not answer** | Make sure that the device is on, and scan the network again. |
+| **The device does not answer. Vicinity stopped after 200 of … ports.** | Make sure that the device is on. If a firewall protects the device, click **Continue anyway**. For **All ports**, the check then needs about 90 minutes. |
+| **The device stopped answering during the check** | Make sure that the device is on, and check the ports again. The list contains only the open ports until the interruption. |
+| **… is not a port** or **… ends before it starts** | Correct the entry in **Own ports**. Enter numbers from 1 to 65535, or ranges such as `8000-8100`. |
+| **The service told nothing about itself** | The service uses a protocol that Vicinity does not know. The name of the port shows the usual service. |
 | **Vicinity cannot wake …** | Read the reason below the message. Scan the network, and try again. |
 
 ### Files
@@ -479,6 +652,7 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 | --- | --- |
 | **This Mac has no Wi-Fi** | The page **Wi-Fi** needs a Wi-Fi interface. The other pages work with a cable. |
 | **Wi-Fi is off** | Turn on Wi-Fi in Control Center. |
+| **Vicinity cannot read the interfaces** | Read the reason below the message, and click **Try again**. |
 | **Vicinity cannot find Wi-Fi networks** or **The search for Wi-Fi networks failed** | Wait for a few seconds, and click **Scan again**. |
 | The names of the Wi-Fi networks are absent. | [Turn on the permission](#change-the-permissions) for the location. |
 | **… is not an IP address** | Correct the entry in **Servers on the Internet**. Enter addresses, not names. |
@@ -489,8 +663,8 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 
 | Action | Shortcut |
 | --- | --- |
-| Show **Diagnosis**, **Devices**, or **Wi-Fi** | <kbd>⌘1</kbd>, <kbd>⌘2</kbd>, <kbd>⌘3</kbd> |
-| Scan or measure again | <kbd>⌘R</kbd> |
+| Show **Diagnosis**, **Devices**, **Wi-Fi**, or **Interfaces** | <kbd>⌘1</kbd>, <kbd>⌘2</kbd>, <kbd>⌘3</kbd>, <kbd>⌘4</kbd> |
+| Scan, measure, or read the interfaces again | <kbd>⌘R</kbd> |
 | Stop a scan of the devices | <kbd>⌘.</kbd> |
 | Search on the pages **Devices** and **Wi-Fi** | <kbd>⌘F</kbd> |
 | Find a command | <kbd>⌘K</kbd> |

@@ -9,8 +9,11 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use futures_channel::{mpsc, oneshot};
@@ -21,23 +24,28 @@ use vicinity_core::{
     channel::{Band, Channel, ChannelWidth},
     device::Device,
     diagnosis::{LocalNetworkAccess, Measurements, Portal, Signal, Stage, Target, diagnose},
+    identification::{Certificate, Identification, Note, WebPage},
+    interfaces::InterfaceReading,
     inventory::{Coverage, NetworkId},
     network::{Interface, InterfaceKind, Ipv4Network, Ipv6Network, NetworkConfiguration},
-    ports::{COMMON_PORTS, Port},
+    port_pace::SILENT_PORTS,
+    ports::Port,
     speed::Speed,
     statistics::Samples,
     wifi::{Security, Standard, WifiConnection, WifiNetwork},
 };
 use vicinity_macos::{
-    Control, Error, PortEvent, ScanProgress, ScanResult,
+    Control, Error, PortEvent, ScanProgress, ScanResult, SelectedDevice,
     location::LocationAccess,
     monitor::{MonitorOptions, Path, Snapshot},
     wifi::WifiState,
 };
 
 mod devices;
+mod interfaces;
 
-pub use devices::{devices, inventory, new_devices, present_devices};
+pub use devices::{devices, file_server, inventory, new_devices, present_devices};
+pub use interfaces::{interface_configuration, interface_reading, problem_reading};
 
 /// The time that the monitor covers with one result in each second.
 const WINDOW: usize = 60;
@@ -131,6 +139,8 @@ pub enum Story {
     Office,
     /// Nothing is connected.
     Offline,
+    /// Several interfaces have a connection.
+    Interfaces,
 }
 
 /// A destination of the measurements.
@@ -221,6 +231,9 @@ fn create_snapshot(story: Story, rssi: i32, destinations: &[Destination]) -> Sna
         _ => (Some(interface()), true),
     };
     let mut configuration = interface.map(configuration_of).unwrap_or_default();
+    if story == Story::Interfaces {
+        configuration = interface_configuration();
+    }
     if story == Story::Office {
         configuration.interfaces.push(Interface {
             name: "utun4".into(),
@@ -368,11 +381,52 @@ pub struct DemoEngine {
     pub radio: Radio,
     /// Whether the functions fail.
     pub fails: bool,
+    /// Whether the devices answer no port at first.
+    pub is_silent: bool,
+    /// Whether the devices leave the network during a check.
+    pub leaves: bool,
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The result of the speed test. `None` keeps the test running.
     pub speed: Option<Speed>,
     /// More devices that a scan finds.
     pub visitors: Vec<Device>,
+    /// Creates the interfaces from the start and the number of the reading.
+    pub interfaces: fn(Instant, u32) -> InterfaceReading,
+    /// The time of the first reading of the interfaces.
+    pub start: Instant,
+    /// The number of the next reading of the interfaces.
+    pub round: AtomicU32,
+}
+
+/// Returns what the invented file server tells about a port.
+fn service(port: u16) -> Identification {
+    let web = |title: Option<&str>| WebPage {
+        status: 200,
+        title: title.map(str::to_owned),
+    };
+    match port {
+        22 => Identification {
+            product: Some("OpenSSH 9.7".into()),
+            ..Identification::default()
+        },
+        80 => Identification {
+            product: Some("nginx 1.27".into()),
+            web: Some(web(Some("Archive"))),
+            ..Identification::default()
+        },
+        5000 => Identification {
+            product: Some("nginx 1.27".into()),
+            web: Some(web(Some("Archive, DiskStation"))),
+            certificate: Some(Certificate {
+                name: "archive.example".into(),
+                issuer: "archive.example".into(),
+                valid_until: Some(now() + SignedDuration::from_hours(24 * 300)),
+                is_self_signed: true,
+            }),
+            ..Identification::default()
+        },
+        _ => Note::NoAnswer.into(),
+    }
 }
 
 /// Leaves a note when a speed test ends.
@@ -406,9 +460,14 @@ impl Default for DemoEngine {
             access: LocationAccess::Allowed,
             radio: radio(),
             fails: false,
+            is_silent: false,
+            leaves: false,
             calls: Arc::default(),
             speed: Some(speed()),
             visitors: Vec::new(),
+            interfaces: interface_reading,
+            start: Instant::now(),
+            round: AtomicU32::new(0),
         }
     }
 }
@@ -462,6 +521,15 @@ impl Engine for DemoEngine {
         Ok(configuration.expect("no test panics here").clone())
     }
 
+    fn interfaces(&self) -> Result<InterfaceReading, Error> {
+        self.note("read the interfaces".into());
+        if self.fails {
+            return Err(Error::Io(std::io::Error::other("no list")));
+        }
+        let round = self.round.fetch_add(1, Ordering::Relaxed);
+        Ok((self.interfaces)(self.start, round))
+    }
+
     fn network(&self, _: &Interface) -> Option<NetworkId> {
         Some(network_id())
     }
@@ -495,25 +563,67 @@ impl Engine for DemoEngine {
 
     fn check_ports(
         &self,
-        _: &Interface,
-        address: IpAddr,
-        mac: Option<MacAddress>,
+        device: &SelectedDevice,
+        ports: &[u16],
+        skipped: usize,
         _: &Control,
         on_event: &mut dyn FnMut(PortEvent),
     ) -> Result<Vec<Port>, Error> {
-        let mac = mac.map_or("without a MAC address".into(), |mac| mac.to_string());
-        self.note(format!("check {address} {mac}"));
+        let mac = device
+            .mac
+            .map_or("without a MAC address".into(), |mac| mac.to_string());
+        self.note(format!(
+            "check {} {mac} from {skipped} to {}",
+            device.address,
+            ports.len()
+        ));
         if self.fails {
             return Err(Error::Unreachable);
         }
-        let open: Vec<Port> = COMMON_PORTS
+        if self.is_silent && skipped == 0 {
+            return Err(Error::NoAnswer(SILENT_PORTS));
+        }
+        if self.leaves {
+            on_event(PortEvent::Open(Port::of(22)));
+            on_event(PortEvent::Checked {
+                done: 40,
+                total: ports.len(),
+                time_left: None,
+            });
+            return Err(Error::StoppedAnswering);
+        }
+        // The last port has no usual purpose.
+        let open: Vec<Port> = [22, 80, 445, 5000, 8099]
             .into_iter()
-            .filter(|port| [22, 80, 445, 5000].contains(&port.number))
+            .filter(|port| ports.contains(port))
+            .map(Port::of)
             .collect();
         for port in &open {
             on_event(PortEvent::Open(*port));
         }
+        on_event(PortEvent::Checked {
+            done: ports.len(),
+            total: ports.len(),
+            time_left: None,
+        });
         Ok(open)
+    }
+
+    fn identify_services(
+        &self,
+        device: &SelectedDevice,
+        ports: &[u16],
+        _: &Control,
+        on_result: &mut dyn FnMut(u16, Identification),
+    ) -> Result<(), Error> {
+        self.note(format!("identify {} {ports:?}", device.address));
+        if self.fails {
+            return Err(Error::AddressReused);
+        }
+        for port in ports {
+            on_result(*port, service(*port));
+        }
+        Ok(())
     }
 
     fn wake(&self, _: &Interface, device: MacAddress) -> Result<(), Error> {

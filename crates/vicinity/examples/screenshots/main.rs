@@ -40,6 +40,7 @@ use vicinity::{
     theme,
     ui::{Page, Shell},
 };
+use vicinity_core::ports::PortScope;
 use vicinity_macos::{location::LocationAccess, wifi::WifiState};
 
 use crate::demo::{DemoEngine, Story};
@@ -48,6 +49,8 @@ const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
 /// Shows the entire page of the diagnosis.
 const TALL_WINDOW: Size<Pixels> = size(px(1_280.), px(1_260.));
 const SMALL_WINDOW: Size<Pixels> = size(px(960.), px(600.));
+/// Shows all details of a device in the smallest width.
+const NARROW_WINDOW: Size<Pixels> = size(px(960.), px(2_300.));
 
 /// Changes the window before the picture.
 type Act = fn(&mut Stage<'_>) -> Result<()>;
@@ -87,6 +90,11 @@ impl Scene {
 
     const fn small(mut self) -> Self {
         self.size = SMALL_WINDOW;
+        self
+    }
+
+    const fn narrow(mut self) -> Self {
+        self.size = NARROW_WINDOW;
         self
     }
 
@@ -180,7 +188,19 @@ const DOCUMENTED: &[Scene] = &[
         stage.press("cmd-r")?;
         stage.press(FOURTH)
     }),
+    Scene::new("devices-services", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.press("cmd-r")?;
+        stage.press("down down down down down")?;
+        stage.click(1_010., 290.)?;
+        stage.click(1_010., 505.)
+    }),
     Scene::new("wifi", Story::Good, |stage| stage.show(Page::Wifi)),
+    Scene::new("interfaces", Story::Interfaces, |stage| {
+        stage.show(Page::Interfaces)?;
+        // The speed needs two readings.
+        stage.press("cmd-r")
+    }),
 ];
 
 /// The keys that select the fourth device.
@@ -199,6 +219,43 @@ const OTHER: &[Scene] = &[
         stage.press("down down down down down")?;
         stage.click(1_010., 290.)
     }),
+    Scene::new("other-devices-large", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.press("cmd-= cmd-= cmd-= cmd-= cmd-= cmd-= cmd-r")?;
+        stage.press("down down down down down")?;
+        stage.update(|_, cx| {
+            Settings::update(cx, |values| values.port_scope = PortScope::All);
+        })?;
+        let devices = stage
+            .shell
+            .read_with(stage.cx, |shell, _| shell.devices().clone());
+        let key = demo::file_server();
+        stage.update(|_, cx| {
+            devices.update(cx, |devices, cx| {
+                devices.check_ports(key, (1..=u16::MAX).collect(), cx);
+            });
+        })?;
+        stage.update(|_, cx| devices.update(cx, |devices, cx| devices.identify_services(key, cx)))
+    })
+    .narrow(),
+    Scene::new("other-devices-own-ports", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.update(|_, cx| {
+            Settings::update(cx, |values| values.port_scope = PortScope::Own);
+        })?;
+        stage.press("down down down down down")?;
+        stage.click(1_010., 355.)?;
+        stage.press("2 2 , space 9 0 - 8 0 enter")
+    }),
+    Scene::new("other-devices-no-answer", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.update(|_, cx| {
+            Settings::update(cx, |values| values.port_scope = PortScope::All);
+        })?;
+        stage.press("down down down down down")?;
+        stage.click(1_010., 290.)
+    })
+    .prepare(|engine| engine.is_silent = true),
     Scene::new("other-devices-silent", Story::Good, |stage| {
         stage.show(Page::Devices)?;
         stage.press("cmd-r")?;
@@ -235,6 +292,21 @@ const OTHER: &[Scene] = &[
         stage.show(Page::Wifi)
     })
     .prepare(|engine| engine.radio.state = WifiState::Off),
+    Scene::new("other-interfaces-problem", Story::Interfaces, |stage| {
+        stage.show(Page::Interfaces)?;
+        stage.press("cmd-r cmd-r cmd-r cmd-r")
+    })
+    .tall()
+    .prepare(|engine| engine.interfaces = demo::problem_reading),
+    Scene::new("other-interfaces-small", Story::Interfaces, |stage| {
+        stage.show(Page::Interfaces)?;
+        stage.press("cmd-r")
+    })
+    .small(),
+    Scene::new("other-interfaces-failed", Story::Good, |stage| {
+        stage.show(Page::Interfaces)
+    })
+    .prepare(|engine| engine.fails = true),
     Scene::new("other-settings", Story::Good, |stage| stage.press("cmd-,")),
     Scene::new("other-settings-small", Story::Good, |stage| {
         stage.press("cmd-,")

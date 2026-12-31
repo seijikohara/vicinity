@@ -11,7 +11,7 @@ use crate::{
     diagnosis::{Measurements, Severity, diagnose_without_addresses, milliseconds},
 };
 
-const MEGABIT: f64 = 1_000_000.;
+pub(crate) const MEGABIT: f64 = 1_000_000.;
 const GIGABIT: f64 = 1_000. * MEGABIT;
 const MILLISECONDS_PER_MINUTE: f64 = 60_000.;
 /// The download speed, in bits per second, that a video in HD needs.
@@ -181,7 +181,7 @@ const fn explain_download(download: f64) -> &'static str {
 }
 
 /// Writes a speed, such as `8.4 Mbit/s`, `93 Mbit/s`, or `1.2 Gbit/s`.
-fn bit_rate(bits_per_second: f64) -> String {
+pub(crate) fn bit_rate(bits_per_second: f64) -> String {
     let megabits = bits_per_second / MEGABIT;
     if bits_per_second >= GIGABIT {
         format!("{:.1} Gbit/s", bits_per_second / GIGABIT)
