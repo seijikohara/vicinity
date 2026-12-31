@@ -40,6 +40,7 @@ use vicinity::{
     theme,
     ui::{Page, Shell},
 };
+use vicinity_core::ports::PortScope;
 use vicinity_macos::{location::LocationAccess, wifi::WifiState};
 
 use crate::demo::{DemoEngine, Story};
@@ -199,6 +200,31 @@ const OTHER: &[Scene] = &[
         stage.press("down down down down down")?;
         stage.click(1_010., 290.)
     }),
+    Scene::new("other-devices-services", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.press("cmd-r")?;
+        stage.press("down down down down down")?;
+        stage.click(1_010., 290.)?;
+        stage.click(1_010., 505.)
+    }),
+    Scene::new("other-devices-own-ports", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.update(|_, cx| {
+            Settings::update(cx, |values| values.port_scope = PortScope::Own);
+        })?;
+        stage.press("down down down down down")?;
+        stage.click(1_010., 355.)?;
+        stage.press("2 2 , space 9 0 - 8 0 enter")
+    }),
+    Scene::new("other-devices-no-answer", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.update(|_, cx| {
+            Settings::update(cx, |values| values.port_scope = PortScope::All);
+        })?;
+        stage.press("down down down down down")?;
+        stage.click(1_010., 290.)
+    })
+    .prepare(|engine| engine.is_silent = true),
     Scene::new("other-devices-silent", Story::Good, |stage| {
         stage.show(Page::Devices)?;
         stage.press("cmd-r")?;

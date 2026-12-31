@@ -25,6 +25,7 @@ use vicinity_core::{
     classification::DeviceKind,
     device::{Device, DeviceKey},
     diagnosis::milliseconds,
+    identification::Identification,
     inventory::{Change, DeviceRecord, Event},
     ports::{Port, PortScope},
 };
@@ -33,7 +34,7 @@ use super::{DETAILS_WIDTH, DevicesPage, list::kind_icon};
 use crate::{
     assets::IconName,
     format,
-    model::{PortCheck, Presence},
+    model::{PortCheck, Presence, SHOWN_PORTS},
     settings::Settings,
     theme::{BODY, CAPTION, tabular},
     ui::{
@@ -44,11 +45,12 @@ use crate::{
 
 /// The number of changes that the history shows.
 const HISTORY: usize = 20;
-/// The number of open ports that the details show. Some firewalls accept
-/// connections on every port, and thousands of rows make the window slow.
-const SHOWN_PORTS: usize = 200;
 /// The width of the numbers in the list of the open ports.
 const PORT_WIDTH: f32 = 48.;
+/// Explains what the identification sends.
+const IDENTIFICATION: &str = "“Identify services” sends one request, “GET /”, to each open port of \
+                              this device, and reads the answer. The request contains no names \
+                              and no passwords.";
 /// Explains the state “No answer”.
 const NO_ANSWER: &str = "The device did not answer the latest scan. Only the address table of \
                          macOS contains it, for up to 20 minutes after the device left. A device \
@@ -300,7 +302,7 @@ impl DevicesPage {
                 this.child(explanation(
                     if is_here {
                         format!(
-                            "“Check ports” connects to {} of this device, and of no other \
+                            "“Check ports” connects to {} on this device, and to no other \
                              device. The check sends no data.",
                             match scope {
                                 PortScope::Common => "100 common ports",
@@ -378,8 +380,10 @@ impl DevicesPage {
         address: Option<IpAddr>,
         cx: &Context<Self>,
     ) -> Div {
-        let shown = &check.open[..check.open.len().min(SHOWN_PORTS)];
-        let rows = shown.iter().map(|port| render_port(*port, address, cx));
+        let rows = check
+            .shown()
+            .iter()
+            .map(|port| render_port(*port, check.services.get(&port.number), address, cx));
         let continues = cx.listener(move |this, _, _, cx| {
             this.model
                 .update(cx, |model, cx| model.continue_port_check(key, cx));
@@ -409,6 +413,45 @@ impl DevicesPage {
                 )
             })
             .children(check.error.as_deref().map(|error| problem_text(error, cx)))
+            .when(!check.is_running() && !check.open.is_empty(), |this| {
+                this.child(self.render_identification(key, check, cx))
+            })
+    }
+
+    /// Shows the operation that asks the open ports for their services.
+    fn render_identification(&self, key: DeviceKey, check: &PortCheck, cx: &Context<Self>) -> Div {
+        let (done, total) = (check.services.len(), check.shown().len());
+        let button = if check.is_identifying() {
+            Button::new("stop-identification")
+                .label("Stop")
+                .icon(IconName::CircleStop)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.model
+                        .update(cx, |model, _| model.cancel_identification(&key));
+                }))
+        } else {
+            Button::new("identify-services")
+                .label("Identify services")
+                .icon(IconName::Search)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.model
+                        .update(cx, |model, cx| model.identify_services(key, cx));
+                }))
+        };
+        v_flex()
+            .gap_2()
+            .pt_1()
+            .child(h_flex().gap_2().child(button.outline().small()).when(
+                check.is_identifying(),
+                |this| {
+                    this.child(
+                        caption(format!("{done} of {total} ports"), cx).font_features(tabular()),
+                    )
+                },
+            ))
+            .when(done == 0 && !check.is_identifying(), |this| {
+                this.child(explanation(IDENTIFICATION, cx))
+            })
     }
 
     fn render_addresses(
@@ -624,7 +667,47 @@ fn result(check: &PortCheck) -> Option<String> {
     })
 }
 
-fn render_port(port: Port, address: Option<IpAddr>, cx: &App) -> impl IntoElement {
+/// Describes what a service told about itself, with one text in each line.
+fn describe_service(service: &Identification) -> Vec<String> {
+    let mut lines: Vec<String> = service.product.iter().cloned().collect();
+    lines.extend(service.greeting.iter().map(|text| format!("“{text}”")));
+    if let Some(web) = &service.web {
+        lines.push(match &web.title {
+            Some(title) => format!("Title: {title}"),
+            None => format!("Web server, status {}", web.status),
+        });
+    }
+    if let Some(certificate) = &service.certificate {
+        let issuer = if certificate.is_self_signed {
+            "self-signed".to_owned()
+        } else {
+            format!("issued by {}", certificate.issuer)
+        };
+        lines.push(format!(
+            "Certificate: {}, {issuer}, valid until {}",
+            certificate.name,
+            format::date(certificate.valid_until)
+        ));
+    }
+    lines.extend(service.note.map(|note| note.text().to_owned()));
+    if lines.is_empty() {
+        lines.push("The service sent no readable text.".to_owned());
+    }
+    lines
+}
+
+fn render_port(
+    port: Port,
+    service: Option<&Identification>,
+    address: Option<IpAddr>,
+    cx: &App,
+) -> impl IntoElement {
+    let lines = service.map(describe_service).unwrap_or_default();
+    let label = [
+        Some(format!("Port {}", port.number)),
+        port.service.map(str::to_owned),
+    ];
+    let label: Vec<_> = label.into_iter().flatten().chain(lines.clone()).collect();
     let open = port.open_with.zip(address).map(|(open_with, address)| {
         let url = open_with.url(address, port.number);
         Button::new(("open-port", usize::from(port.number)))
@@ -635,14 +718,7 @@ fn render_port(port: Port, address: Option<IpAddr>, cx: &App) -> impl IntoElemen
             .on_click(move |_, _, cx| cx.open_url(&url))
             .into_any_element()
     });
-    h_flex()
-        .id(("port", usize::from(port.number)))
-        .test_support()
-        .role(Role::ListItem)
-        .aria_label(match port.service {
-            Some(service) => format!("Port {}, {service}", port.number),
-            None => format!("Port {}", port.number),
-        })
+    let row = h_flex()
         .min_h(px(28.))
         .gap_2()
         .text_size(BODY)
@@ -655,7 +731,22 @@ fn render_port(port: Port, address: Option<IpAddr>, cx: &App) -> impl IntoElemen
                 .child(port.number.to_string()),
         )
         .child(div().flex_1().min_w_0().truncate().children(port.service))
-        .children(open)
+        .children(open);
+    v_flex()
+        .id(("port", usize::from(port.number)))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(label.join(", "))
+        .child(row)
+        .when(!lines.is_empty(), |this| {
+            this.child(
+                v_flex()
+                    .pl(px(PORT_WIDTH))
+                    .ml_2()
+                    .pb_1()
+                    .children(lines.into_iter().map(|line| explanation(line, cx))),
+            )
+        })
 }
 
 fn describe(change: &Change) -> String {
@@ -712,6 +803,8 @@ fn render_history(record: &DeviceRecord, events: &[Event], cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use vicinity_core::identification::{Certificate, WebPage};
+
     use super::*;
     use crate::demo;
 
@@ -725,6 +818,43 @@ mod tests {
             describe(&change),
             "Changed its address from 192.168.4.2 to 192.168.4.9, 192.168.4.10"
         );
+    }
+
+    #[test]
+    fn a_service_has_a_line_for_each_fact() {
+        let certificate = |issuer: &str| Certificate {
+            name: "archive".into(),
+            issuer: issuer.into(),
+            valid_until: "2027-03-12T12:00:00Z".parse().unwrap(),
+            is_self_signed: issuer == "archive",
+        };
+        let web = |title: Option<&str>| WebPage {
+            status: 401,
+            title: title.map(str::to_owned),
+        };
+        let service = Identification {
+            product: Some("nginx 1.27".into()),
+            web: Some(web(Some("Files"))),
+            certificate: Some(certificate("Home CA")),
+            ..Identification::default()
+        };
+        let expected = [
+            "nginx 1.27",
+            "Title: Files",
+            "Certificate: archive, issued by Home CA, valid until 12 March 2027",
+        ];
+        assert_eq!(describe_service(&service), expected);
+        let service = Identification {
+            web: Some(web(None)),
+            certificate: Some(certificate("archive")),
+            ..Identification::default()
+        };
+        let expected = [
+            "Web server, status 401",
+            "Certificate: archive, self-signed, valid until 12 March 2027",
+        ];
+        assert_eq!(describe_service(&service), expected);
+        assert_eq!(describe_service(&Identification::default()).len(), 1);
     }
 
     #[test]

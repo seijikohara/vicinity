@@ -116,11 +116,15 @@ impl DevicesPage {
                     });
                 }
             }),
-            cx.subscribe(&own_ports, |this, _, event, cx| match event {
-                // The text can be incomplete while the user types.
+            cx.subscribe(&own_ports, |this, input, event, cx| match event {
+                // The text can be incomplete while the user types, so only a
+                // visible problem follows the text. The Enter key also causes the
+                // event, without a change of the text.
                 InputEvent::Change => {
-                    this.ports_problem = None;
-                    cx.notify();
+                    if this.ports_problem.is_some() {
+                        this.ports_problem = parse_ports(&input.read(cx).value()).err();
+                        cx.notify();
+                    }
                 }
                 InputEvent::Blur => {
                     this.apply_own_ports(cx);
@@ -766,6 +770,46 @@ mod tests {
         test.update(cx, |window, cx| window.click("own-ports", cx));
         test.update(cx, |window, cx| window.press("enter", cx));
         assert_eq!(checks(&test).len(), 2);
+        test.update(cx, |window, cx| {
+            for key in ["cmd-a", "9", "-", "8", "enter"] {
+                window.press(key, cx);
+            }
+        });
+        assert!(problem(cx).unwrap().contains("“9-8”"));
+        assert_eq!(checks(&test).len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn only_a_click_identifies_the_services(cx: &mut TestAppContext) {
+        let test = open(cx);
+        let identifications = |test: &TestWindow| {
+            let calls = test.calls().into_iter();
+            let calls = calls.filter(|call| call.starts_with("identify "));
+            calls.collect::<Vec<_>>()
+        };
+        test.update(cx, |window, cx| window.click(("device", 4_usize), cx));
+        test.update(cx, |window, _| {
+            assert!(window.try_find("identify-services").is_none());
+        });
+        test.update(cx, |window, cx| window.click("check-ports", cx));
+        assert_eq!(identifications(&test), [""; 0]);
+        test.update(cx, |window, cx| window.click("identify-services", cx));
+        assert_eq!(
+            identifications(&test),
+            ["identify 192.168.4.40 [22, 80, 445, 5000]"]
+        );
+        let product = |cx: &mut TestAppContext| {
+            page(&test, cx, |page, model| {
+                let check = model.port_check(&page.selected.unwrap()).unwrap();
+                assert!(!check.is_identifying());
+                check.services.get(&22)?.product.clone()
+            })
+        };
+        assert_eq!(product(cx).as_deref(), Some("OpenSSH 9.7"));
+        // Another check removes the results.
+        test.update(cx, |window, cx| window.click("check-ports", cx));
+        assert_eq!(product(cx), None);
+        assert_eq!(identifications(&test).len(), 1);
     }
 
     #[gpui_kit::test]
@@ -796,7 +840,7 @@ mod tests {
     #[gpui_kit::test]
     fn no_message_reaches_the_network_after_a_change(cx: &mut TestAppContext) {
         let is_operation = |call: &String| {
-            let mut operations = ["scan ", "check ", "wake "].into_iter();
+            let mut operations = ["scan ", "check ", "identify ", "wake "].into_iter();
             operations.any(|operation| call.starts_with(operation))
         };
         for operation in ["scan", "check-ports", "wake"] {

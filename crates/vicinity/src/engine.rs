@@ -8,6 +8,7 @@ use futures_channel::{mpsc::UnboundedReceiver, oneshot};
 use vicinity_core::{
     MacAddress,
     channel::Band,
+    identification::Identification,
     inventory::NetworkId,
     network::{Interface, NetworkConfiguration, ScanRange},
     ports::Port,
@@ -78,6 +79,19 @@ pub trait Engine: Send + Sync + 'static {
         control: &Control,
         on_event: &mut dyn FnMut(PortEvent),
     ) -> Result<Vec<Port>, Error>;
+
+    /// Asks open ports of a device which services they offer.
+    ///
+    /// # Errors
+    ///
+    /// See [`vicinity_macos::identify_services`].
+    fn identify_services(
+        &self,
+        device: &SelectedDevice,
+        ports: &[u16],
+        control: &Control,
+        on_result: &mut dyn FnMut(u16, Identification),
+    ) -> Result<(), Error>;
 
     /// Asks a sleeping device to wake up.
     ///
@@ -201,6 +215,16 @@ impl Engine for SystemEngine {
         on_event: &mut dyn FnMut(PortEvent),
     ) -> Result<Vec<Port>, Error> {
         vicinity_macos::check_ports(device, ports, skipped, control, on_event)
+    }
+
+    fn identify_services(
+        &self,
+        device: &SelectedDevice,
+        ports: &[u16],
+        control: &Control,
+        on_result: &mut dyn FnMut(u16, Identification),
+    ) -> Result<(), Error> {
+        vicinity_macos::identify_services(device, ports, control, on_result)
     }
 
     fn wake(&self, interface: &Interface, device: MacAddress) -> Result<(), Error> {

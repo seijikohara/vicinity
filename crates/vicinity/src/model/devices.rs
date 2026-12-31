@@ -9,6 +9,7 @@ use vicinity_core::{
     classification::DeviceKind,
     conflict::AddressConflict,
     device::{Device, DeviceKey},
+    identification::Identification,
     inventory::{DeviceRecord, Inventory, NetworkId, NetworkRecord, Reaction},
     network::{Interface, ScanRange},
     ports::Port,
@@ -56,6 +57,11 @@ pub struct Scan {
     _task: Task<()>,
 }
 
+/// The number of open ports that the page shows, and that the app identifies. Some
+/// firewalls accept connections on every port, and thousands of rows make the
+/// window slow.
+pub const SHOWN_PORTS: usize = 200;
+
 /// The check of the ports of a device.
 pub struct PortCheck {
     /// All ports of the check.
@@ -68,10 +74,14 @@ pub struct PortCheck {
     pub open: Vec<Port>,
     /// Whether the check paused because the device did not answer.
     pub is_silent: bool,
-    /// Why the check failed.
+    /// What the services behind the open ports told about themselves.
+    pub services: HashMap<u16, Identification>,
+    /// Why the check or the identification failed.
     pub error: Option<String>,
     /// `None` after the end of the check.
     running: Option<Operation>,
+    /// `None` except during the identification of the services.
+    identifying: Option<Operation>,
 }
 
 /// A running operation with one device. The operation ends when the value is
@@ -142,6 +152,15 @@ impl PortCheck {
         self.running.is_some()
     }
 
+    pub fn is_identifying(&self) -> bool {
+        self.identifying.is_some()
+    }
+
+    /// Returns the open ports that the page shows.
+    pub fn shown(&self) -> &[Port] {
+        &self.open[..self.open.len().min(SHOWN_PORTS)]
+    }
+
     /// Returns the number of all ports.
     pub fn total(&self) -> usize {
         self.numbers.len()
@@ -176,14 +195,17 @@ impl PortCheck {
                 self.done = done;
                 self.is_silent = true;
             }
-            Err(error) => {
-                if matches!(error, Error::AddressReused) {
-                    // The open ports can be those of the other device.
-                    self.open.clear();
-                }
-                self.error = Some(error.to_string());
-            }
+            Err(error) => self.fail(&error),
         }
+    }
+
+    fn fail(&mut self, error: &Error) {
+        if matches!(error, Error::AddressReused) {
+            // The open ports can be those of the other device.
+            self.open.clear();
+            self.services.clear();
+        }
+        self.error = Some(error.to_string());
     }
 }
 
@@ -735,12 +757,7 @@ impl Devices {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error @ Error::NetworkChanged) = &result {
-                    let name = this
-                        .device(&key)
-                        .map_or("the device", DeviceRecord::display_name);
-                    let title = format!("Vicinity did not check the ports of {name}");
-                    this.leave_network(title, error, cx);
-                    this.ports.remove(&key);
+                    this.leave_ports(&key, error, cx);
                 }
                 if let Some(check) = this.ports.get_mut(&key) {
                     check.finish(result);
@@ -754,14 +771,90 @@ impl Devices {
             time_left: None,
             open: Vec::new(),
             is_silent: false,
+            services: HashMap::new(),
             error: None,
             running: Some(Operation {
                 control,
                 _task: task,
             }),
+            identifying: None,
         };
         self.ports.insert(key, check);
         cx.notify();
+    }
+
+    /// Removes the ports of a device after this Mac left the network.
+    fn leave_ports(&mut self, key: &DeviceKey, error: &Error, cx: &mut Context<Self>) {
+        let name = self
+            .device(key)
+            .map_or("the device", DeviceRecord::display_name);
+        let title = format!("Vicinity did not check the ports of {name}");
+        self.leave_network(title, error, cx);
+        self.ports.remove(key);
+    }
+
+    /// Asks the open ports of one device which services they offer. The operation
+    /// sends requests, so call the function only after a request of the user.
+    pub fn identify_services(&mut self, key: DeviceKey, cx: &mut Context<Self>) {
+        let Some(mut device) = self.selected_device(&key) else {
+            return;
+        };
+        let engine = self.engine.clone();
+        let Some(check) = self.ports.get_mut(&key).filter(|check| !check.is_running()) else {
+            return;
+        };
+        let ports: Vec<u16> = check.shown().iter().map(|port| port.number).collect();
+        let control = Control::default();
+        let (sender, mut results) = mpsc::unbounded();
+        let work = cx.background_spawn({
+            let control = control.clone();
+            async move {
+                device.interface = current_interface(&*engine, &device.interface)?;
+                engine.identify_services(&device, &ports, &control, &mut |port, service| {
+                    // The receiver is gone after the network changed.
+                    let _ = sender.unbounded_send((port, service));
+                })
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            while let Ok((port, service)) = results.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(check) = this.ports.get_mut(&key) {
+                        check.services.insert(port, service);
+                        cx.notify();
+                    }
+                });
+            }
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error @ Error::NetworkChanged) = &result {
+                    this.leave_ports(&key, error, cx);
+                }
+                if let Some(check) = this.ports.get_mut(&key) {
+                    check.identifying = None;
+                    match result {
+                        Ok(()) | Err(Error::Canceled) => {}
+                        Err(error) => check.fail(&error),
+                    }
+                    cx.notify();
+                }
+            });
+        });
+        check.services.clear();
+        check.error = None;
+        check.identifying = Some(Operation {
+            control,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    /// Ends the identification. The results so far stay visible.
+    pub fn cancel_identification(&mut self, key: &DeviceKey) {
+        let check = self.ports.get(key);
+        if let Some(operation) = check.and_then(|check| check.identifying.as_ref()) {
+            operation.control.cancel();
+        }
     }
 
     pub fn cancel_port_check(&mut self, key: &DeviceKey) {
@@ -967,8 +1060,10 @@ mod tests {
             time_left: None,
             open: Vec::new(),
             is_silent: false,
+            services: HashMap::new(),
             error: None,
             running: None,
+            identifying: None,
         };
         for number in [80, 443, 22] {
             check.receive(PortEvent::Open(Port::of(number)));

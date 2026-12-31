@@ -21,6 +21,7 @@ use vicinity_core::{
     channel::{Band, Channel, ChannelWidth},
     device::Device,
     diagnosis::{LocalNetworkAccess, Measurements, Portal, Signal, Stage, Target, diagnose},
+    identification::{Certificate, Identification, Note, WebPage},
     inventory::{Coverage, NetworkId},
     network::{Interface, InterfaceKind, Ipv4Network, Ipv6Network, NetworkConfiguration},
     port_pace::SILENT_PORTS,
@@ -378,6 +379,37 @@ pub struct DemoEngine {
     pub visitors: Vec<Device>,
 }
 
+/// Returns what the invented file server tells about a port.
+fn service(port: u16) -> Identification {
+    let web = |title: Option<&str>| WebPage {
+        status: 200,
+        title: title.map(str::to_owned),
+    };
+    match port {
+        22 => Identification {
+            product: Some("OpenSSH 9.7".into()),
+            ..Identification::default()
+        },
+        80 => Identification {
+            product: Some("nginx 1.27".into()),
+            web: Some(web(Some("Archive"))),
+            ..Identification::default()
+        },
+        5000 => Identification {
+            product: Some("nginx 1.27".into()),
+            web: Some(web(Some("Archive, DiskStation"))),
+            certificate: Some(Certificate {
+                name: "archive.example".into(),
+                issuer: "archive.example".into(),
+                valid_until: now() + SignedDuration::from_hours(24 * 300),
+                is_self_signed: true,
+            }),
+            ..Identification::default()
+        },
+        _ => Note::NoAnswer.into(),
+    }
+}
+
 /// Leaves a note when a speed test ends.
 struct EndOfTest {
     calls: Arc<Mutex<Vec<String>>>,
@@ -529,6 +561,23 @@ impl Engine for DemoEngine {
             on_event(PortEvent::Open(*port));
         }
         Ok(open)
+    }
+
+    fn identify_services(
+        &self,
+        device: &SelectedDevice,
+        ports: &[u16],
+        _: &Control,
+        on_result: &mut dyn FnMut(u16, Identification),
+    ) -> Result<(), Error> {
+        self.note(format!("identify {} {ports:?}", device.address));
+        if self.fails {
+            return Err(Error::AddressReused);
+        }
+        for port in ports {
+            on_result(*port, service(*port));
+        }
+        Ok(())
     }
 
     fn wake(&self, _: &Interface, device: MacAddress) -> Result<(), Error> {

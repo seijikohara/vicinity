@@ -52,6 +52,11 @@ pub fn date_time(time: Timestamp) -> String {
     date_with("%-d %B %Y, %H:%M", time.as_second(), &TimeZone::system())
 }
 
+/// Returns the complete date, such as "12 March 2026".
+pub fn date(time: Timestamp) -> String {
+    date_with("%-d %B %Y", time.as_second(), &TimeZone::system())
+}
+
 /// Returns the time of the day, such as "14:05:09".
 pub fn clock(time: Timestamp) -> String {
     date_with("%H:%M:%S", time.as_second(), &TimeZone::system())

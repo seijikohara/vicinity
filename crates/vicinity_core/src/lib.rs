@@ -15,7 +15,8 @@
 //!   [`device::Device`] has the details of the current scan.
 //! - Ports: pass the numbers of a [`ports::PortScope`] to
 //!   `vicinity_macos::check_ports`, and open a service with
-//!   [`ports::OpenWith::url`].
+//!   [`ports::OpenWith::url`]. [`identification::Identification`] has the product
+//!   behind an open port.
 //! - Wi-Fi page: pass the networks nearby to [`channel_analysis::analyze`] for
 //!   each [`channel::Band`]. [`channel::Channel::frequencies`] returns the
 //!   edges of a network for the chart.
@@ -30,6 +31,7 @@ pub mod conflict;
 pub mod device;
 pub mod diagnosis;
 mod error;
+pub mod identification;
 pub mod inventory;
 mod mac;
 pub mod network;
