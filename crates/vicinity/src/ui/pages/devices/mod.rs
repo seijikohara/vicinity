@@ -9,6 +9,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, Task, Window,
+    base::actions::Cancel,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         alert::Alert,
@@ -211,6 +212,16 @@ impl DevicesPage {
             }
         });
         self.focus_handle(cx).focus(window, cx);
+    }
+
+    /// Closes the details of a device that the search or the filter hides. The table
+    /// handles the key only while the selected row is visible.
+    fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_some() {
+            self.close_details(window, cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     /// Closes the details.
@@ -552,6 +563,7 @@ impl DevicesPage {
             .h_full()
             .text_size(BODY)
             .on_action(cx.listener(Self::copy_address))
+            .on_action(cx.listener(Self::cancel))
             .child(DeviceTable::render(&self.table, self.width - details, cx))
     }
 }
@@ -1120,6 +1132,53 @@ mod tests {
             assert!(window.try_find("close-details").is_none());
             assert_eq!(window.find(("device", 0_usize)).selected(), Some(false));
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_escape_key_closes_the_details_of_a_hidden_device(cx: &mut TestAppContext) {
+        let has_details = |test: &TestWindow, cx: &mut TestAppContext| {
+            let is_open = test.update(cx, |window, _| window.try_find("close-details").is_some());
+            assert_eq!(page(test, cx, |page, _| page.selected.is_some()), is_open);
+            is_open
+        };
+        for hides_by_search in [true, false] {
+            let test = open(cx);
+            test.update(cx, |window, cx| window.click(("device", 4_usize), cx));
+            let list = cx.update(|cx| test.shell.read(cx).devices_page().clone());
+            if hides_by_search {
+                test.update(cx, |window, cx| window.press("cmd-f", cx));
+                test.update(cx, |window, cx| window.input("dream", cx));
+                // The key closes nothing while the search field has the focus.
+                test.update(cx, |window, cx| window.press("escape", cx));
+                assert!(has_details(&test, cx));
+            } else {
+                list.update(cx, |page, cx| {
+                    page.filter = Filter::New;
+                    page.arrange(cx);
+                });
+            }
+            let focus = cx.update(|cx| list.focus_handle(cx));
+            test.update(cx, |window, cx| focus.focus(window, cx));
+            assert!(has_details(&test, cx));
+            assert_eq!(
+                cx.update(|cx| list.read(cx).table.read(cx).selected_row()),
+                None
+            );
+
+            test.update(cx, |window, cx| window.press("escape", cx));
+            assert!(!has_details(&test, cx), "by search: {hides_by_search}");
+            assert!(test.update(cx, |window, _| focus.is_focused(window)));
+            // The device stays closed after its row appears again.
+            test.update(cx, |window, cx| {
+                list.update(cx, |page, cx| {
+                    page.filter = Filter::All;
+                    page.search
+                        .update(cx, |search, cx| search.set_value("", window, cx));
+                    page.arrange(cx);
+                });
+            });
+            assert!(!has_details(&test, cx));
+        }
     }
 
     #[gpui_kit::test]
