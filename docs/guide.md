@@ -130,7 +130,7 @@ Vicinity never starts the test by itself.
 
 The text next to the values explains the result. It also names a part of the connection that limits the speed.
 
-To stop the test, click **Stop**. The test also ends if you close the window or change the network.
+To stop the test, click **Stop**. The test also ends if you close the window or change the network, even while the measurements are paused.
 
 The test makes all answers slower, so the route and the findings can show a problem during the test.
 The chart marks the time of the test in gray.
@@ -389,6 +389,7 @@ It opens no connection if another device answers.
 **Wake** sends three messages to all devices on your network. Only the selected device reacts to them.
 
 Before a scan, **Check ports**, or **Wake**, Vicinity makes sure that your Mac is still in the network of the list.
+Before a speed test, Vicinity makes sure that your Mac is still in the network of the measurements.
 
 ## What Vicinity stores
 
@@ -409,6 +410,7 @@ The history contains at most 1,000 events for each network.
 | **This Mac is not connected to a network** | Turn on Wi-Fi, or connect a cable. |
 | **The measurements did not start** | Read the reason below the message, and click **Try again**. |
 | **The speed test failed** | Read the reason below the message. Make sure that your Mac reaches the Internet, and try again. |
+| **The connection of this Mac changed …** below **Speed** | If the measurements are paused, click **Resume**. Then measure the speed again. |
 | The part **Provider** has no result | Some providers do not answer such requests. The other parts still work. |
 | A scan does not find a device | Wake the device, and scan again. Some devices ignore all requests. A guest network can also hide devices from each other. |
 | A device is in the list, but it is off | macOS keeps its address for up to 20 minutes. Scan again to see the state **No answer**. |

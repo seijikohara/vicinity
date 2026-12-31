@@ -228,7 +228,14 @@ impl Render for DiagnosisPage {
             .track_focus(&self.focus)
             .size_full();
         let Some(snapshot) = self.model.read(cx).snapshot().cloned() else {
-            return page.child(self.render_empty(cx));
+            let empty = self.render_empty(cx);
+            if !self.speed.read(cx).is_running() {
+                return page.child(empty);
+            }
+            // The user must be able to stop the test at any time.
+            return page
+                .child(div().flex_1().min_h_0().child(empty))
+                .child(speed::render(self, cx).flex_none().p_6());
         };
         let stations = route::stations(&snapshot.diagnosis, &snapshot.measurements);
         page.children(render_permission(&snapshot, cx)).child(
@@ -244,11 +251,17 @@ impl Render for DiagnosisPage {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
     use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+    use vicinity_core::network::NetworkConfiguration;
 
     use super::*;
     use crate::{
-        demo::{DemoEngine, Story},
+        demo::{self, DemoEngine, Story},
         ui::{Page, testing::TestWindow},
     };
 
@@ -310,13 +323,34 @@ mod tests {
         test.calls().iter().filter(|other| *other == call).count()
     }
 
+    type Network = Arc<Mutex<NetworkConfiguration>>;
+
+    /// Moves this Mac to another network. The measurements do not tell it.
+    fn change(network: &Network) {
+        *network.lock().unwrap() = demo::configuration_of(demo::office_interface());
+    }
+
+    /// Returns the reason that the page shows after a change of the network.
+    fn shown_error(test: &TestWindow, cx: &mut TestAppContext) -> String {
+        test.update(cx, |window, _| {
+            assert!(window.try_find("speed-error").is_some());
+        });
+        speed(test, cx, |speed| speed.error().unwrap().to_owned())
+    }
+
     const START: &str = "test the speed";
     const END: &str = "end of the speed test";
 
     /// Opens the page with a test that does not end by itself.
     fn open_with_long_test(cx: &mut TestAppContext) -> TestWindow {
+        open_with_network(cx, &DemoEngine::default().configuration)
+    }
+
+    /// Works like [`open_with_long_test`] in a network that the test can change.
+    fn open_with_network(cx: &mut TestAppContext, network: &Network) -> TestWindow {
         let engine = DemoEngine {
             speed: None,
+            configuration: network.clone(),
             ..DemoEngine::default()
         };
         let test = TestWindow::open(cx, Page::Diagnosis, engine);
@@ -395,6 +429,68 @@ mod tests {
             .contains("changed")));
         test.update(cx, |window, _| {
             assert!(window.try_find("speed-effect").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_speed_test_does_not_start_in_another_network(cx: &mut TestAppContext) {
+        let engine = DemoEngine::default();
+        let network = engine.configuration.clone();
+        let test = TestWindow::open(cx, Page::Diagnosis, engine);
+        test.measure(cx, Story::Good);
+        test.update(cx, |window, cx| window.press("shift-cmd-p", cx));
+        change(&network);
+        test.update(cx, |window, cx| window.click("speed-test", cx));
+        assert_eq!(count(&test, START), 0);
+        assert!(!speed(&test, cx, SpeedMeter::is_running));
+        let error = shown_error(&test, cx);
+        assert!(error.contains("Resume the measurements"), "{error}");
+
+        // The results of the current network permit a test.
+        test.update(cx, |window, cx| window.press("shift-cmd-p", cx));
+        test.measure(cx, Story::Office);
+        *network.lock().unwrap() = demo::snapshots(Story::Office)
+            .pop()
+            .unwrap()
+            .1
+            .configuration;
+        test.update(cx, |window, cx| window.click("speed-test", cx));
+        assert_eq!(count(&test, START), 1);
+        assert!(speed(&test, cx, |speed| speed.error().is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn another_network_ends_the_speed_test_during_a_pause(cx: &mut TestAppContext) {
+        let network = DemoEngine::default().configuration;
+        let test = open_with_network(cx, &network);
+        test.update(cx, |window, cx| window.press("shift-cmd-p", cx));
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        assert!(speed(&test, cx, SpeedMeter::is_running));
+        change(&network);
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        assert_eq!(count(&test, END), 1);
+        assert!(!speed(&test, cx, SpeedMeter::is_running));
+        let error = shown_error(&test, cx);
+        assert!(error.contains("changed during the speed test"), "{error}");
+        assert!(error.contains("Resume the measurements"), "{error}");
+    }
+
+    #[gpui_kit::test]
+    fn the_user_stops_a_speed_test_before_the_first_result(cx: &mut TestAppContext) {
+        let test = open_with_long_test(cx);
+        // The measurements start from the beginning.
+        test.update(cx, |window, cx| window.press("cmd-r", cx));
+        cx.update(|cx| {
+            let connection = test.shell.read(cx).connection().read(cx);
+            assert!(connection.snapshot().is_none());
+        });
+        assert!(speed(&test, cx, SpeedMeter::is_running));
+        test.update(cx, |window, cx| window.click("speed-test", cx));
+        assert_eq!((count(&test, START), count(&test, END)), (1, 1));
+        test.update(cx, |window, _| {
+            assert!(window.try_find("speed-test").is_none());
         });
     }
 

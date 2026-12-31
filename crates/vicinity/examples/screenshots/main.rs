@@ -263,6 +263,11 @@ const OTHER: &[Scene] = &[
     })
     .tall()
     .prepare(|engine| engine.speed = None),
+    Scene::new("other-speed-restart", Story::Good, |stage| {
+        stage.test_speed()?;
+        stage.press("cmd-r")
+    })
+    .prepare(|engine| engine.speed = None),
     Scene::new("other-speed-failed", Story::Good, |stage| {
         stage.test_speed()
     })
