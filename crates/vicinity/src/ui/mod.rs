@@ -7,6 +7,7 @@ mod elements;
 mod notices;
 mod pages;
 mod palette;
+mod repeats;
 mod shell;
 mod sidebar;
 mod table;

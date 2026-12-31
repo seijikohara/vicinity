@@ -4,7 +4,7 @@ use std::net::IpAddr;
 
 use gpui_kit::{
     App, AppContext as _, Axis, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    IntoElement, ParentElement as _, Rems, Render, SharedString, Styled as _, Subscription,
     TestSupportExt as _, Window,
     component::{
         Disableable as _, Sizable as _, WindowExt as _,
@@ -18,7 +18,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 
 use crate::{
@@ -26,14 +26,15 @@ use crate::{
     model::Devices,
     settings::{Pace, Settings, Values, parse_targets},
     theme::{BODY, tabular},
-    ui::elements::field,
+    ui::{elements::field, repeats::ignore_foreign_repeats},
 };
 
 /// The size that shows a page of the settings without a scroll bar.
 const WIDTH: f32 = 760.;
 const HEIGHT: f32 = 560.;
-/// The rest of the width is sufficient for a control next to its explanation.
-const PAGES_WIDTH: f32 = 200.;
+/// The width that shows the names of the pages. The rest of the width is
+/// sufficient for a control next to its explanation.
+const PAGES_WIDTH: Rems = rems(12.5);
 /// The space around the dialog, and around its content, in a small window.
 const MARGIN: f32 = 32.;
 const FRAME_HEIGHT: f32 = 160.;
@@ -364,12 +365,13 @@ fn confirm_clear(devices: &Entity<Devices>, window: &mut Window, cx: &mut App) {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        setting::Settings::new("settings")
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = setting::Settings::new("settings")
             .state(&self.state)
-            .sidebar_width(px(PAGES_WIDTH))
+            .sidebar_width(PAGES_WIDTH.to_pixels(window.rem_size()))
             .page(self.general().default_open(true))
-            .page(Self::measurement(cx).default_open(true))
+            .page(Self::measurement(cx).default_open(true));
+        ignore_foreign_repeats(div()).size_full().child(settings)
     }
 }
 

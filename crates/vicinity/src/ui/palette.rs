@@ -18,7 +18,7 @@ use gpui_kit::{
     px, rems,
 };
 
-use super::elements::caption;
+use super::{elements::caption, repeats::ignore_foreign_repeats};
 use crate::{actions::WINDOW_CONTEXT, assets::IconName, theme::BODY};
 
 /// The library measures every row of a palette, so a list with thousands of
@@ -311,7 +311,9 @@ impl Render for Palette {
             .on_confirm(move |path, window, cx| {
                 let _ = this.update(cx, |this, cx| this.confirm(path, window, cx));
             });
-        div().on_key_down(choose).child(command)
+        ignore_foreign_repeats(div())
+            .on_key_down(choose)
+            .child(command)
     }
 }
 

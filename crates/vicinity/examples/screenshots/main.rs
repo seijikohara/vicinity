@@ -353,7 +353,7 @@ const OTHER: &[Scene] = &[
     .tall(),
     Scene::new("other-servers", Story::Good, |stage| {
         stage.test_speed()?;
-        stage.click(700., 928.)
+        stage.click(700., 947.)
     })
     .tall(),
     Scene::new("other-speed-running", Story::WeakSignal, |stage| {

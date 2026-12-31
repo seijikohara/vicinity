@@ -17,6 +17,7 @@ use super::{
     elements::copy,
     notices,
     pages::{DevicesPage, DiagnosisPage, InterfacesPage, WifiPage},
+    repeats::ignore_foreign_repeats,
 };
 use crate::{
     actions::{
@@ -52,6 +53,8 @@ pub enum Page {
 pub struct Shell {
     focus: FocusHandle,
     page: Page,
+    /// The number of the pages that the window showed.
+    visits: usize,
     pub(super) connection: Entity<Connection>,
     pub(super) devices: Entity<Devices>,
     pub(super) wifi: Entity<Wifi>,
@@ -110,6 +113,7 @@ impl Shell {
         Self {
             focus,
             page: Page::default(),
+            visits: 0,
             diagnosis_page: cx.new(|cx| DiagnosisPage::new(connection.clone(), speed.clone(), cx)),
             devices_page: cx.new(|cx| DevicesPage::new(devices.clone(), window, cx)),
             wifi_page: cx.new(|cx| WifiPage::new(wifi.clone(), window, cx)),
@@ -144,9 +148,15 @@ impl Shell {
         self.page
     }
 
+    /// Returns a number that changes with each visit of a page.
+    pub(super) fn visits(&self) -> usize {
+        self.visits
+    }
+
     /// Shows a page.
     pub fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
+        self.visits += 1;
         self.wifi
             .update(cx, |wifi, cx| wifi.set_visible(page == Page::Wifi, cx));
         self.update_interfaces(window, cx);
@@ -388,6 +398,7 @@ impl Render for Shell {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground);
+        let content = ignore_foreign_repeats(content);
         let content = Self::add_app_commands(content, cx);
         let content = Self::add_page_commands(content, cx);
         let shows_sidebar = !Settings::get(cx).hides_sidebar;
@@ -467,6 +478,39 @@ mod tests {
             assert_eq!(cx.update(|cx| devices.read(cx).range()), range);
             test.update(cx, |window, cx| window.press("escape", cx));
             assert!(!test.update(cx, |window, cx| window.has_active_dialog(cx)));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_held_key_types_nothing_into_the_next_field(cx: &mut TestAppContext) {
+        for (key, repeated) in [
+            ("cmd-f", "cmd-f"),
+            ("cmd-f", "f"),
+            ("cmd-k", "cmd-k"),
+            ("cmd-k", "k"),
+            ("cmd-,", "cmd-,"),
+            ("cmd-,", ","),
+        ] {
+            let test = TestWindow::open(cx, Page::Devices, DemoEngine::default());
+            test.hold_with(cx, key, repeated);
+            let text = test.update(cx, |window, cx| {
+                window.focused_input(cx).map(|input| input.value(cx))
+            });
+            assert_eq!(text.as_deref(), Some(""), "{key}, {repeated}");
+            // A key that the user presses in the field still repeats.
+            test.hold(cx, "f");
+            let text = test.update(cx, |window, cx| {
+                window.focused_input(cx).map(|input| input.value(cx))
+            });
+            assert_eq!(text.as_deref(), Some("fff"), "{key}, {repeated}");
+            // One dialog is open at most.
+            test.update(cx, |window, cx| window.press("cmd-a", cx));
+            test.update(cx, |window, cx| window.press("backspace", cx));
+            test.update(cx, |window, cx| window.press("escape", cx));
+            assert!(
+                !test.update(cx, |window, cx| window.has_active_dialog(cx)),
+                "{key}, {repeated}"
+            );
         }
     }
 

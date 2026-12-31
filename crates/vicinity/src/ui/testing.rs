@@ -133,17 +133,29 @@ impl TestWindow {
 
     /// Presses a key, and releases the key after it repeats a few times.
     pub fn hold(&self, cx: &mut TestAppContext, key: &'static str) {
-        let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
-        for is_held in [false, true, true, true] {
+        self.hold_with(cx, key, key);
+    }
+
+    /// Presses a key that repeats as another key. The user releases the Command key
+    /// first, for example.
+    pub fn hold_with(&self, cx: &mut TestAppContext, key: &'static str, repeated: &'static str) {
+        let parse = |key| Keystroke::parse(key).unwrap().with_simulated_ime();
+        for (key, is_held) in [(key, false), (repeated, true), (repeated, true)] {
             let event = KeyDownEvent {
-                keystroke: keystroke.clone(),
+                keystroke: parse(key),
                 is_held,
                 prefer_character_input: false,
             };
+            // macOS types the character if no part of the window uses the key.
+            let character = event.keystroke.key_char.clone();
             self.update(cx, |window, cx| {
-                window.dispatch_event(PlatformInput::KeyDown(event), cx);
+                let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+                if let Some(character) = character.filter(|_| result.propagate) {
+                    window.input(&character, cx);
+                }
             });
         }
+        let keystroke = parse(repeated);
         self.update(cx, |window, cx| {
             window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
         });

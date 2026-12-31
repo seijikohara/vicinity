@@ -70,8 +70,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let pages = Page::ALL.map(|page| self.page_item(page, cx));
+        // GPUI Kit remembers the row with the latest keyboard focus. After a command
+        // key, the Enter key would show the page of the row. A new name removes the
+        // memory.
         div()
-            .id("pages")
+            .id(("pages", self.visits()))
             .role(Role::Navigation)
             .aria_label("Pages")
             .flex_none()
@@ -251,21 +254,40 @@ mod tests {
         }
     }
 
+    /// Moves the keyboard focus to the pages, which are one stop of the Tab key.
+    fn focus_pages(test: &TestWindow, cx: &mut TestAppContext) {
+        const STOPS: usize = 60;
+        for _ in 0..STOPS {
+            test.update(cx, |window, cx| window.press("tab", cx));
+            let is_focused = test.update(cx, |window, _| window.find(0_usize).focused());
+            if is_focused == Some(true) {
+                return;
+            }
+        }
+        panic!("the Tab key does not reach the pages");
+    }
+
     #[gpui_kit::test]
     fn the_arrow_keys_and_enter_show_a_page(cx: &mut TestAppContext) {
         let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
-        // The menu is one stop of the Tab key.
-        for _ in 0..20 {
-            let is_focused = test.update(cx, |window, _| window.find(0_usize).focused());
-            if is_focused == Some(true) {
-                break;
-            }
-            test.update(cx, |window, cx| window.press("tab", cx));
-        }
+        focus_pages(&test, cx);
         test.update(cx, |window, cx| window.press("down", cx));
         test.update(cx, |window, cx| window.press("down", cx));
         assert_eq!(selection(&test, cx).0, Page::Diagnosis);
         test.update(cx, |window, cx| window.press("enter", cx));
         assert_eq!(selection(&test, cx), (Page::Wifi, vec![Page::Wifi]));
+    }
+
+    #[gpui_kit::test]
+    fn the_enter_key_keeps_the_page_of_a_command_key(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
+        focus_pages(&test, cx);
+        test.update(cx, |window, cx| window.press("down", cx));
+        test.update(cx, |window, cx| window.press("enter", cx));
+        assert_eq!(selection(&test, cx).0, Page::Devices);
+        test.update(cx, |window, cx| window.press("cmd-4", cx));
+        focus_pages(&test, cx);
+        test.update(cx, |window, cx| window.press("enter", cx));
+        assert_eq!(selection(&test, cx).0, Page::Interfaces);
     }
 }
