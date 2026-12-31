@@ -69,6 +69,10 @@ pub struct NetworkRecord {
     /// not new, because no scan asked for the device before.
     #[serde(default)]
     scanned: Vec<ScanRange>,
+    /// Whether a scan asked all devices over IPv6, and did not end early. The
+    /// scans of earlier versions did not ask, so their files have no value.
+    #[serde(default)]
+    has_scanned_ipv6: bool,
 }
 
 /// What Vicinity remembers about a device.
@@ -99,13 +103,17 @@ pub struct DeviceRecord {
     pub addresses: Vec<IpAddr>,
     /// The time of the first scan with the device.
     pub first_seen: Timestamp,
-    /// The time of the latest scan with the device.
+    /// The time of the latest scan that asked the device or got its answer. The
+    /// time of the first scan with the device if no scan did.
     pub last_seen: Timestamp,
     /// Whether the device is in the network.
     pub is_present: bool,
     /// The number of scans since the latest scan with the device.
     #[serde(default)]
     missed_scans: u32,
+    /// What the scans know about the presence of the device.
+    #[serde(default)]
+    pub reaction: Reaction,
     /// An older record that probably describes the same device. A device that
     /// changes its private hardware address looks like a new device.
     #[serde(default)]
@@ -134,6 +142,35 @@ impl DeviceRecord {
 
 fn ipv4_addresses(addresses: &[IpAddr]) -> BTreeSet<IpAddr> {
     addresses.iter().copied().filter(IpAddr::is_ipv4).collect()
+}
+
+/// The reaction of a device to the latest scan that asked it.
+///
+/// The address table of macOS contains a device for up to 20 minutes after the
+/// device left, so an entry of the table does not prove the presence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reaction {
+    /// The device answered. A file of an earlier version contains no reaction.
+    #[default]
+    Answered,
+    /// The device gave no answer, but the address table contains it.
+    Silent,
+    /// No scan asked the device so far. Only the address table contains it.
+    Unasked,
+    /// The device gave no answer, and a later scan did not find it.
+    Missing,
+}
+
+impl Reaction {
+    /// Returns `None` if the scan proves nothing.
+    fn of(device: &Device, is_asked: bool) -> Option<Self> {
+        if device.has_answered {
+            Some(Self::Answered)
+        } else {
+            is_asked.then_some(Self::Silent)
+        }
+    }
 }
 
 /// A change in a network.
@@ -179,6 +216,24 @@ pub enum Coverage {
     Canceled,
 }
 
+impl Coverage {
+    /// Returns whether the scan asked `device` for an answer.
+    fn has_asked(self, device: &Device) -> bool {
+        let mut ipv4 = device.addresses.iter().filter_map(|address| match address {
+            IpAddr::V4(address) => Some(*address),
+            IpAddr::V6(_) => None,
+        });
+        let has_ipv4 = ipv4.clone().next().is_some();
+        match self {
+            Self::Canceled => false,
+            // The range contains only IPv4 addresses.
+            _ if !has_ipv4 => device.is_asked_over_ipv6,
+            Self::Complete(_) => true,
+            Self::Part(range) => ipv4.any(|address| range.contains(address)),
+        }
+    }
+}
+
 impl Inventory {
     /// Returns the record of a network.
     pub fn network(&self, id: &NetworkId) -> Option<&NetworkRecord> {
@@ -210,6 +265,7 @@ impl Inventory {
                 devices: Vec::new(),
                 events: Vec::new(),
                 scanned: Vec::new(),
+                has_scanned_ipv6: false,
             });
             self.networks.len() - 1
         });
@@ -254,10 +310,10 @@ impl NetworkRecord {
             IpAddr::V6(_) => None,
         });
         let is_scanned = |address| self.scanned.iter().any(|range| range.contains(address));
-        // Each scan asks all devices for their services. The answers and the
-        // address table contain the devices without an IPv4 address.
+        // The range does not matter for a device without an IPv4 address, because
+        // each scan asks all devices over IPv6.
         let has_ipv4 = addresses.clone().next().is_some();
-        addresses.any(is_scanned) || (!has_ipv4 && !self.scanned.is_empty())
+        addresses.any(is_scanned) || (!has_ipv4 && self.has_scanned_ipv6)
     }
 
     fn add_range(&mut self, range: ScanRange) {
@@ -279,6 +335,7 @@ impl NetworkRecord {
         let seen: BTreeSet<_> = devices.iter().map(Device::key).collect();
         for device in devices {
             let key = device.key();
+            let reaction = Reaction::of(device, coverage.has_asked(device));
             let resembles = self.find_similar(device, &seen);
             if let Some(record) = self.device_mut(&key) {
                 if !record.is_present {
@@ -295,7 +352,7 @@ impl NetworkRecord {
                         },
                     );
                 }
-                record.refresh(device, now);
+                record.refresh(device, reaction, now);
             } else {
                 let is_new = self.has_asked_for(device);
                 if is_new {
@@ -315,12 +372,20 @@ impl NetworkRecord {
                     last_seen: now,
                     is_present: true,
                     missed_scans: 0,
+                    reaction: reaction.unwrap_or(Reaction::Unasked),
                     resembles,
                 });
             }
         }
         if let Coverage::Complete(range) | Coverage::Part(range) = coverage {
             self.add_range(range);
+            self.has_scanned_ipv6 = true;
+            for record in &mut self.devices {
+                // The latest answer of a device stays valid for some minutes.
+                if record.reaction != Reaction::Answered && !seen.contains(&record.key) {
+                    record.reaction = Reaction::Missing;
+                }
+            }
         }
         if let Coverage::Complete(_) = coverage {
             for record in &mut self.devices {
@@ -330,6 +395,7 @@ impl NetworkRecord {
                 record.missed_scans += 1;
                 if record.missed_scans >= MISSED_SCANS {
                     record.is_present = false;
+                    record.reaction = Reaction::Missing;
                     add(record.key, Change::Disappeared);
                 }
             }
@@ -354,7 +420,8 @@ impl NetworkRecord {
 }
 
 impl DeviceRecord {
-    fn refresh(&mut self, device: &Device, now: Timestamp) {
+    /// Adds the result of a scan.
+    fn refresh(&mut self, device: &Device, reaction: Option<Reaction>, now: Timestamp) {
         // A device does not announce its name in each scan. A label from the
         // address or the vendor does not replace a name.
         if device.name.is_some() || device.host_name.is_some() || self.host_name.is_none() {
@@ -367,15 +434,22 @@ impl DeviceRecord {
             self.kind = device.kind();
         }
         self.addresses.clone_from(&device.addresses);
-        self.last_seen = now;
         self.is_present = true;
         self.missed_scans = 0;
+        // Without a question and an answer, the earlier result stays valid.
+        if let Some(reaction) = reaction {
+            self.reaction = reaction;
+            self.last_seen = now;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::{
+        net::{Ipv4Addr, Ipv6Addr},
+        time::Duration,
+    };
 
     use super::*;
     use crate::{
@@ -403,6 +477,19 @@ mod tests {
                 });
             }
         }
+        collector.devices()
+    }
+
+    /// Returns a device that answers.
+    fn answer(last: u8) -> Vec<Device> {
+        let mut collector = DeviceCollector::default();
+        let address = Ipv4Addr::new(192, 0, 2, last).into();
+        let mac = mac(last);
+        collector.observe(Observation::Neighbor(Neighbor { address, mac }));
+        collector.observe(Observation::Echo {
+            address,
+            latency: Duration::from_millis(3),
+        });
         collector.devices()
     }
 
@@ -447,6 +534,11 @@ mod tests {
 
         fn network(&self) -> &NetworkRecord {
             self.inventory.network(&Self::ID).unwrap()
+        }
+
+        fn reaction(&self, last: u8) -> Reaction {
+            let key = DeviceKey::Mac(mac(last));
+            self.network().device(&key).unwrap().reaction
         }
     }
 
@@ -542,6 +634,118 @@ mod tests {
         assert_eq!(scans.scan(&one, complete()), []);
         assert_eq!(scans.scan(&all, Coverage::Canceled), [Change::Returned]);
         assert_eq!(scans.network().events.len(), 2);
+    }
+
+    #[test]
+    fn marks_the_devices_that_do_not_answer() {
+        let table = devices(&[(mac(1), 1, None)]);
+        let mut scans = Scans::new();
+        // A canceled scan and a scan of another part did not ask the device.
+        for coverage in [Coverage::Canceled, Coverage::Part(range(100, 254))] {
+            scans.scan(&table, coverage);
+            assert_eq!(scans.reaction(1), Reaction::Unasked);
+        }
+        scans.scan(&table, Coverage::Part(range(1, 99)));
+        assert_eq!(scans.reaction(1), Reaction::Silent);
+        assert!(scans.network().devices[0].is_present);
+        // The device also stays silent if a later scan does not ask it.
+        scans.scan(&table, Coverage::Canceled);
+        assert_eq!(scans.reaction(1), Reaction::Silent);
+        scans.scan(&answer(1), Coverage::Canceled);
+        assert_eq!(scans.reaction(1), Reaction::Answered);
+        scans.scan(&table, complete());
+        assert_eq!(scans.reaction(1), Reaction::Silent);
+        // The first scan with a device also marks the device.
+        scans.scan(&devices(&[(mac(2), 2, None)]), complete());
+        assert_eq!(scans.reaction(2), Reaction::Silent);
+        scans.scan(&answer(3), complete());
+        assert_eq!(scans.reaction(3), Reaction::Answered);
+    }
+
+    #[test]
+    fn a_missing_device_is_not_silent() {
+        for coverage in [complete(), Coverage::Part(range(1, 99))] {
+            let mut scans = Scans::new();
+            scans.scan(&devices(&[(mac(1), 1, None)]), coverage);
+            assert_eq!(scans.reaction(1), Reaction::Silent);
+            // A canceled scan does not know whether the device is missing.
+            scans.scan(&[], Coverage::Canceled);
+            assert_eq!(scans.reaction(1), Reaction::Silent);
+            scans.scan(&[], coverage);
+            assert_eq!(scans.reaction(1), Reaction::Missing);
+            let record = &scans.network().devices[0];
+            assert!(record.is_present);
+            assert_eq!(record.last_seen, time(1));
+        }
+    }
+
+    #[test]
+    fn an_old_entry_of_the_address_table_does_not_prove_a_return() {
+        let mut scans = Scans::new();
+        scans.scan(&answer(1), complete());
+        for _ in 0..MISSED_SCANS {
+            assert_eq!(scans.reaction(1), Reaction::Answered);
+            scans.scan(&[], complete());
+        }
+        scans.scan(&devices(&[(mac(1), 1, None)]), Coverage::Canceled);
+        assert_eq!(scans.reaction(1), Reaction::Missing);
+        assert_eq!(scans.network().devices[0].last_seen, time(1));
+    }
+
+    #[test]
+    fn a_device_without_a_question_and_an_answer_keeps_its_last_time() {
+        let mut scans = Scans::new();
+        let table = devices(&[(mac(1), 1, None)]);
+        let other_part = Coverage::Part(range(100, 254));
+        scans.scan(&table, other_part);
+        assert_eq!(scans.network().devices[0].last_seen, time(1));
+        for coverage in [Coverage::Canceled, other_part] {
+            scans.scan(&table, coverage);
+            assert_eq!(scans.network().devices[0].last_seen, time(1));
+        }
+        scans.scan(&table, complete());
+        assert_eq!(scans.network().devices[0].last_seen, time(4));
+    }
+
+    #[test]
+    fn the_first_scan_after_an_update_finds_known_ipv6_devices() {
+        let device = |last: u8| {
+            let mut collector = DeviceCollector::default();
+            let address = IpAddr::from([0xfe80, 0, 0, 0, 0, 0, 0, last.into()]);
+            let mac = mac(last);
+            collector.observe(Observation::Neighbor(Neighbor { address, mac }));
+            collector.devices()
+        };
+        let mut scans = Scans::new();
+        scans.scan(&[], complete());
+        // An earlier version wrote the file, and did not ask over IPv6.
+        let mut json = serde_json::to_value(&scans.inventory).unwrap();
+        let network = json["networks"][0].as_object_mut().unwrap();
+        assert!(network.remove("has_scanned_ipv6").is_some());
+        scans.inventory = serde_json::from_value(json).unwrap();
+
+        assert_eq!(scans.scan(&device(1), Coverage::Canceled), []);
+        assert_eq!(scans.scan(&device(2), complete()), []);
+        assert_eq!(scans.network().unknown_devices().count(), 0);
+        assert_eq!(scans.scan(&device(3), complete()), [Change::Appeared]);
+    }
+
+    #[test]
+    fn a_device_without_an_ipv4_address_is_silent_only_after_a_request() {
+        let address = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        for coverage in [complete(), Coverage::Part(range(1, 99))] {
+            let mut collector = DeviceCollector::default();
+            collector.observe(Observation::Neighbor(Neighbor {
+                address: address.into(),
+                mac: mac(1),
+            }));
+            let mut scans = Scans::new();
+            scans.scan(&collector.devices(), coverage);
+            assert_eq!(scans.reaction(1), Reaction::Unasked);
+            collector.observe(Observation::AskedOverIpv6(address));
+            scans.scan(&collector.devices(), coverage);
+            assert_eq!(scans.reaction(1), Reaction::Silent);
+        }
     }
 
     #[test]
@@ -654,8 +858,12 @@ mod tests {
         let ranges = serde_json::to_string(&scans.network().scanned).unwrap();
         let old = json.replace(&format!(",\"scanned\":{ranges}"), "");
         assert_ne!(old, json);
+        let old = old.replace(",\"reaction\":\"silent\"", "");
+        assert!(!old.contains("reaction"));
         let read: Inventory = serde_json::from_str(&old).unwrap();
         assert!(read.networks[0].scanned.is_empty());
+        let reaction = read.networks[0].devices[0].reaction;
+        assert_eq!(reaction, Reaction::Answered);
         assert_eq!(
             serde_json::from_str::<Inventory>("{}").unwrap(),
             Inventory::default()

@@ -9,7 +9,7 @@ use vicinity_core::{
     classification::DeviceKind,
     conflict::AddressConflict,
     device::{Device, DeviceKey},
-    inventory::{DeviceRecord, Inventory, NetworkId, NetworkRecord},
+    inventory::{DeviceRecord, Inventory, NetworkId, NetworkRecord, Reaction},
     network::{Interface, ScanRange},
     ports::{COMMON_PORTS, Port},
     vendor,
@@ -82,11 +82,18 @@ impl EventEmitter<DevicesEvent> for Devices {}
 /// Whether a device is in the network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presence {
-    /// A recent scan found the device.
+    /// The device answered a recent scan.
     Here,
-    /// The latest scan is too old for a statement.
+    /// The device gave no answer to a recent scan, but the address table of macOS
+    /// contains it.
+    Silent,
+    /// Only the address table of macOS contains the device. No scan asked the
+    /// device so far, or the running scan still waits for an answer.
+    Waiting,
+    /// The latest result is too old for a statement, or a scan did not find a
+    /// device that was silent before.
     Unknown,
-    /// The device did not answer the latest scan.
+    /// The latest scans did not find the device.
     Gone,
 }
 
@@ -140,6 +147,22 @@ fn current_interface(engine: &dyn Engine, expected: &Interface) -> Result<Interf
     current
         .filter(|current| current.is_same_network(expected))
         .ok_or(Error::NetworkChanged)
+}
+
+/// Returns the presence without the results of a running scan.
+fn remembered_presence(record: &DeviceRecord, now: Timestamp) -> Presence {
+    if !record.is_present {
+        return Presence::Gone;
+    }
+    if now.duration_since(record.last_seen) >= FRESH {
+        return Presence::Unknown;
+    }
+    match record.reaction {
+        Reaction::Answered => Presence::Here,
+        Reaction::Silent => Presence::Silent,
+        Reaction::Unasked => Presence::Waiting,
+        Reaction::Missing => Presence::Unknown,
+    }
 }
 
 impl Devices {
@@ -450,14 +473,11 @@ impl Devices {
     }
 
     fn presence(&self, record: &DeviceRecord, now: Timestamp) -> Presence {
-        if self.scan.is_some() && self.details(&record.key).is_some() {
-            Presence::Here
-        } else if !record.is_present {
-            Presence::Gone
-        } else if now.duration_since(record.last_seen) < FRESH {
+        let has_answered = |device: &Device| device.has_answered;
+        if self.scan.is_some() && self.details(&record.key).is_some_and(has_answered) {
             Presence::Here
         } else {
-            Presence::Unknown
+            remembered_presence(record, now)
         }
     }
 
@@ -499,7 +519,11 @@ impl Devices {
                 kind: device.kind(),
                 vendor: device.manufacturer.clone().or(device.vendor.clone()),
                 address: main_address(&device.addresses),
-                presence: Presence::Here,
+                presence: if device.has_answered {
+                    Presence::Here
+                } else {
+                    Presence::Waiting
+                },
                 is_new: false,
                 last_seen: None,
                 is_this_mac: device.is_this_mac,
@@ -752,7 +776,13 @@ pub fn csv(devices: &[DeviceRecord]) -> String {
             mac_vendor(&device.key).unwrap_or_default(),
             addresses.join(" "),
             mac,
-            if device.is_present { "Here" } else { "Gone" }.to_owned(),
+            match (device.is_present, device.reaction) {
+                (false, _) => "Gone",
+                (true, Reaction::Answered) => "Here",
+                (true, Reaction::Silent | Reaction::Missing) => "No answer",
+                (true, Reaction::Unasked) => "No answer yet",
+            }
+            .to_owned(),
             format::date_time(device.first_seen),
             format::date_time(device.last_seen),
             device.notes.clone().unwrap_or_default(),
@@ -786,7 +816,52 @@ fn csv_field(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use vicinity_core::inventory::Coverage;
+
     use super::*;
+
+    /// Returns the presence of an invented device after scans that ended some
+    /// minutes ago. `None` stands for a scan without the device.
+    fn presence_after(scans: &[(i64, Option<Device>, Coverage)]) -> Presence {
+        let now = crate::demo::now();
+        let mut inventory = Inventory::default();
+        let id = crate::demo::network_id();
+        for (minutes, device, coverage) in scans {
+            let at = now - SignedDuration::from_mins(*minutes);
+            inventory.update(&id, None, device.as_slice(), *coverage, at);
+        }
+        remembered_presence(&inventory.networks[0].devices[0], now)
+    }
+
+    #[test]
+    fn only_an_answer_proves_the_presence() {
+        let network = crate::demo::interface().ipv4[0];
+        let all = Coverage::Complete(network.default_range());
+        let mut devices = crate::demo::new_devices().into_iter().map(Some);
+        // The second device sleeps.
+        let (answers, sleeps) = (devices.next().unwrap(), devices.next().unwrap());
+        let canceled = Coverage::Canceled;
+        for (scans, expected) in [
+            (vec![(3, answers.clone(), all)], Presence::Here),
+            (vec![(16, answers.clone(), all)], Presence::Unknown),
+            (vec![(3, sleeps.clone(), all)], Presence::Silent),
+            // An old result does not describe the present.
+            (vec![(16, sleeps.clone(), all)], Presence::Unknown),
+            (
+                vec![(3, sleeps.clone(), all), (1, None, all)],
+                Presence::Unknown,
+            ),
+            // The scans did not ask the device.
+            (vec![(3, sleeps.clone(), canceled)], Presence::Waiting),
+            (vec![(16, sleeps.clone(), canceled)], Presence::Unknown),
+            (
+                vec![(16, answers, all), (1, sleeps, canceled)],
+                Presence::Unknown,
+            ),
+        ] {
+            assert_eq!(presence_after(&scans), expected, "{scans:?}");
+        }
+    }
 
     #[test]
     fn a_table_protects_special_characters() {
@@ -806,5 +881,6 @@ mod tests {
         let table = csv(devices);
         assert_eq!(table.lines().count(), devices.len() + 1);
         assert!(table.contains("Living room"));
+        assert_eq!(table.matches(",No answer,").count(), 1);
     }
 }

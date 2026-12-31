@@ -14,6 +14,9 @@ use socket2::{Domain, Protocol, Socket, Type};
 /// for the protocols of this crate.
 const LARGEST_MESSAGE: usize = 9000;
 
+/// The start of the addresses that name a group of devices in the local network.
+const LINK_LOCAL_GROUP: u16 = 0xff02;
+
 /// Creates a UDP or ICMP socket that uses only the given interface.
 ///
 /// Without an interface, macOS selects the route, which can pass through a VPN.
@@ -40,11 +43,13 @@ pub(crate) fn bind_to_interface(
     }
 }
 
-/// Combines an address and a port. A link-local address is only valid together
-/// with its interface.
+/// Combines an address and a port. A link-local address and the address of a
+/// link-local group are only valid together with their interface.
 pub(crate) fn socket_address(address: IpAddr, port: u16, interface: u32) -> SocketAddr {
     match address {
-        IpAddr::V6(address) if address.is_unicast_link_local() => {
+        IpAddr::V6(address)
+            if address.is_unicast_link_local() || address.segments()[0] == LINK_LOCAL_GROUP =>
+        {
             SocketAddrV6::new(address, port, 0, interface).into()
         }
         address => SocketAddr::new(address, port),
@@ -93,4 +98,21 @@ fn is_temporary(error: &io::Error) -> bool {
             | HostUnreachable
             | NetworkUnreachable
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_the_interface_of_addresses_without_a_route() {
+        let scope = |address: &str| match socket_address(address.parse().unwrap(), 0, 7) {
+            SocketAddr::V6(address) => Some(address.scope_id()),
+            SocketAddr::V4(_) => None,
+        };
+        assert_eq!(scope("fe80::1"), Some(7));
+        assert_eq!(scope("ff02::1"), Some(7));
+        assert_eq!(scope("2001:db8::1"), Some(0));
+        assert_eq!(scope("192.0.2.1"), None);
+    }
 }

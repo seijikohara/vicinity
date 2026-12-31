@@ -6,6 +6,8 @@
 //! - Diagnosis page: [`diagnosis::Diagnosis`] has a headline, the state of each
 //!   [`diagnosis::Stage`], and the findings. Each [`diagnosis::Finding`] contains
 //!   complete English sentences. The texts need no further formatting.
+//! - Speed test: pass the output of `networkQuality` to [`speed::Speed::parse`],
+//!   and show the values with [`speed::Speed::explain`].
 //! - Devices page: [`inventory::Inventory`] remembers the devices. Pass the
 //!   result of each scan to [`inventory::Inventory::update`], show the returned
 //!   events, and store the inventory as JSON. The type
@@ -33,6 +35,7 @@ pub mod network;
 pub mod ports;
 pub mod protocol;
 pub mod route;
+pub mod speed;
 pub mod statistics;
 mod vendor;
 pub mod wifi;

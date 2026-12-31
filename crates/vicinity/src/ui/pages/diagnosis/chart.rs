@@ -38,6 +38,8 @@ const POINTER_DOT: f32 = 8.;
 const NEIGHBORS: usize = 10;
 /// The share of the results that are below and above the usual range.
 const OUTSIDE: f32 = 0.1;
+/// The opacity of the area that marks a speed test.
+const TEST_OPACITY: f32 = 0.18;
 /// The latest result can be this many pixels away from the pointer.
 const REACH: f32 = 24.;
 
@@ -148,10 +150,12 @@ fn usual_ranges(points: &[Point]) -> Vec<Option<(f32, f32)>> {
         .collect()
 }
 
-/// Shows the results of a part. `now` is the time at the right edge.
+/// Shows the results of a part. `tests` contains the start and the end of each
+/// speed test, and `now` is the time at the right edge.
 pub(super) fn render(
     stage: Stage,
     series: Option<&Series>,
+    tests: &[(Timestamp, Timestamp)],
     now: Timestamp,
     is_pointed_at: bool,
     cx: &mut Context<DiagnosisPage>,
@@ -164,16 +168,28 @@ pub(super) fn render(
             Some(latest) => format!("Latest: {}", value(latest, unit(stage))),
             None => "Latest: no answer".to_owned(),
         });
+    let tests: Vec<_> = tests
+        .iter()
+        .copied()
+        .filter(|(start, end)| *start <= now && now.duration_since(*end) < SPAN)
+        .collect();
+    let has_tests = !tests.is_empty();
     let label = format!(
-        "{}. {summary}. {} without an answer.",
+        "{}. {summary}. {} without an answer.{}",
         title(stage),
-        format::count(lost, "request")
+        format::count(lost, "request"),
+        if has_tests {
+            " A speed test affects a part of the results."
+        } else {
+            ""
+        }
     );
     let theme = cx.theme();
     let drawing = Drawing {
         scale: Scale::new(stage, &points),
         ranges: usual_ranges(&points),
         points,
+        tests,
         now,
         is_pointed_at,
         colors: Colors {
@@ -229,6 +245,15 @@ pub(super) fn render(
                             )),
                     )
                 })
+                .when(has_tests, |this| {
+                    let area = cx.theme().muted_foreground.opacity(TEST_OPACITY);
+                    this.child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(div().size(px(LOSS_MARK)).bg(area))
+                            .child(caption("Speed test", cx)),
+                    )
+                })
                 .child(caption("Now", cx)),
         )
 }
@@ -247,6 +272,7 @@ struct Drawing {
     scale: Scale,
     points: Vec<Point>,
     ranges: Vec<Option<(f32, f32)>>,
+    tests: Vec<(Timestamp, Timestamp)>,
     now: Timestamp,
     is_pointed_at: bool,
     colors: Colors,
@@ -258,6 +284,7 @@ impl Drawing {
             bounds.origin + point(px(AXIS_WIDTH), px(TOP)),
             bounds.bottom_right() - point(px(0.), px(LOSS_HEIGHT)),
         );
+        self.paint_tests(plot, window);
         self.paint_axis(plot, window, cx);
         self.paint_usual_range(plot, window);
         self.paint_results(plot, window);
@@ -274,6 +301,17 @@ impl Drawing {
 
     fn y(&self, plot: Bounds<Pixels>, value: f32) -> Pixels {
         plot.bottom() - plot.size.height * self.scale.position(value)
+    }
+
+    /// Marks the time of each speed test behind the results.
+    fn paint_tests(&self, plot: Bounds<Pixels>, window: &mut Window) {
+        for (start, end) in &self.tests {
+            let area = Bounds::from_corners(
+                point(self.x(plot, *start), plot.top()),
+                point(self.x(plot, *end), plot.bottom()),
+            );
+            window.paint_quad(fill(area, self.colors.text.opacity(TEST_OPACITY)));
+        }
     }
 
     fn paint_axis(&self, plot: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
