@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    IntoElement, ParentElement as _, Rems, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _,
@@ -19,7 +19,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    rems,
 };
 use vicinity_core::{
     interfaces::{InterfaceDetails, InterfaceState},
@@ -37,8 +37,9 @@ use crate::{
     },
 };
 
-/// The narrowest column that shows a complete IPv6 address with its kind.
-const COLUMN_WIDTH: f32 = 400.;
+/// The narrowest column that shows a complete IPv6 address with its kind. The
+/// width follows the size of the text, and is 400 pixels with the default size.
+const COLUMN_WIDTH: Rems = rems(25.);
 
 /// Shows the state and the values of each interface.
 pub struct InterfacesPage {
@@ -236,7 +237,7 @@ impl InterfacesPage {
                 let id = format!("{name}-{group}");
                 v_flex()
                     .flex_1()
-                    .min_w(px(COLUMN_WIDTH))
+                    .min_w(COLUMN_WIDTH)
                     .child(render_facts(&id, facts, cx))
             });
         let button = Button::new(SharedString::from(format!("copy-{name}")))
@@ -300,7 +301,7 @@ fn render_value(id: SharedString, fact: &Fact, cx: &App) -> impl IntoElement + u
         .flex_shrink_1()
         .min_w_0()
         .accessibility_label(format!("Copy {} {}", fact.name, fact.value))
-        .tooltip("Click to copy")
+        .tooltip(format!("Copy {}", fact.value))
         .child(
             div()
                 .min_w_0()
@@ -376,12 +377,13 @@ impl Render for InterfacesPage {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use gpui_kit::{TestAppContext, WindowVisibility, test::TestWindowExt as _};
+    use gpui_kit::{TestAppContext, WindowVisibility, px, size, test::TestWindowExt as _};
     use vicinity_core::interfaces::InterfaceReading;
 
     use super::*;
     use crate::{
         demo::{self, DemoEngine},
+        settings::Settings,
         ui::{
             Page,
             testing::{DISCLOSURE, TestWindow},
@@ -563,6 +565,46 @@ mod tests {
         assert_eq!(clipboard(cx), "192.168.4.23");
         test.update(cx, |window, cx| window.click("en0-link-0", cx));
         assert_eq!(clipboard(cx), "3c:22:fb:01:02:03");
+    }
+
+    #[gpui_kit::test]
+    fn an_address_is_complete_with_the_largest_text(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        let values: Vec<_> = cx.update(|cx| {
+            let model = test.shell.read(cx).interfaces().read(cx);
+            let facts = model.facts(model.interface("en0").unwrap()).network;
+            facts.into_iter().map(|fact| fact.value).collect()
+        });
+        assert!(values.contains(&"2001:db8:4:0:5c1d:7e02:93ab:41f6/64".to_owned()));
+        for text_size in [16, 22] {
+            cx.update(|cx| Settings::update(cx, |settings| settings.text_size = text_size));
+            let mut widths = |window_size| {
+                cx.simulate_window_resize(test.window, window_size);
+                test.update(cx, |_, _| ());
+                test.update(cx, |window, _| {
+                    let widths = values.iter().enumerate().map(|(index, value)| {
+                        let id = SharedString::from(format!("en0-network-{index}"));
+                        (value.clone(), window.find(id).bounds().size.width)
+                    });
+                    widths.collect::<Vec<_>>()
+                })
+            };
+            // The widest window has space for every value.
+            let complete = widths(size(px(4_000.), px(2_000.)));
+            let visible = widths(size(px(1_280.), px(800.)));
+            assert_eq!(visible, complete, "text size {text_size}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_tooltip_shows_the_complete_value(cx: &mut TestAppContext) {
+        let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
+        let address = fact(&test, cx, "en0", "IPv6").value;
+        test.update(cx, |window, _| {
+            // GPUI Kit reads the tooltip to a screen reader as the description.
+            let button = window.find("en0-network-1");
+            assert_eq!(button.description(), Some(&*format!("Copy {address}")));
+        });
     }
 
     #[gpui_kit::test]
