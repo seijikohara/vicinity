@@ -322,6 +322,13 @@ const OTHER: &[Scene] = &[
     })
     .prepare(|engine| engine.fails = true),
     Scene::new("other-settings", Story::Good, |stage| stage.press("cmd-,")),
+    Scene::new("other-settings-measurement", Story::Good, |stage| {
+        stage.press("cmd-, tab down down down enter tab")
+    }),
+    Scene::new("other-settings-measurement-small", Story::Good, |stage| {
+        stage.press("cmd-= cmd-= cmd-, tab down down down enter tab")
+    })
+    .small(),
     Scene::new("other-settings-small", Story::Good, |stage| {
         stage.press("cmd-,")
     })
