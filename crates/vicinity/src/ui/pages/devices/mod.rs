@@ -1196,6 +1196,56 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_mark_of_a_menu_follows_its_device(cx: &mut TestAppContext) {
+        let mac = MacAddress::new([0x00, 0x03, 0x93, 0, 0, 2]);
+        let address = [192, 168, 4, 2].into();
+        let engine = DemoEngine {
+            visitors: observe([Observation::Neighbor(Neighbor { address, mac })]),
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Devices, engine);
+        let list = cx.update(|cx| test.shell.read(cx).devices_page().clone());
+        // Returns the row with the mark and the device in the row.
+        let marked = |cx: &mut TestAppContext| {
+            list.read_with(cx, |page, cx| {
+                let row = page.table.read(cx).right_clicked_row()?;
+                Some((row, page.rows[row].key))
+            })
+        };
+        let key = page(&test, cx, |page, _| page.rows[1].key);
+        test.update(cx, |window, cx| window.right_click(("device", 1_usize), cx));
+        assert_eq!(marked(cx), Some((1, key)));
+
+        // The scan finds a device with a lower address.
+        let model = cx.update(|cx| test.shell.read(cx).devices().clone());
+        model.update(cx, Devices::start_scan);
+        cx.run_until_parked();
+        assert_eq!(page(&test, cx, |page, _| page.rows.len()), 17);
+        assert_eq!(marked(cx), Some((2, key)));
+
+        // The mark disappears together with the row, and does not move to another
+        // device.
+        list.update(cx, |page, cx| {
+            page.filter = Filter::New;
+            page.arrange(cx);
+        });
+        assert_eq!(marked(cx), None);
+        list.update(cx, |page, cx| {
+            page.filter = Filter::All;
+            page.arrange(cx);
+        });
+        assert_eq!(marked(cx), None);
+
+        // The menu still copies the address of its device.
+        test.update(cx, |window, cx| {
+            window.press("down", cx);
+            window.press("enter", cx);
+        });
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some("192.168.4.23"));
+    }
+
+    #[gpui_kit::test]
     fn a_screen_reader_reads_the_state_of_a_row(cx: &mut TestAppContext) {
         let test = open(cx);
         test.update(cx, |window, _| {

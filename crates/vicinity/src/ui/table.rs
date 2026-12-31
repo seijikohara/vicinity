@@ -1,5 +1,7 @@
 //! The table that the lists with many rows use.
 
+use std::iter;
+
 use gpui_kit::{
     App, Div, Edges, Entity, ParentElement as _, Pixels, SharedString, Styled as _,
     component::{
@@ -51,8 +53,8 @@ impl<K: PartialEq> Widths<K> {
     }
 }
 
-/// Changes the rows or the columns. The table keeps the selected row and the
-/// widths of the columns.
+/// Changes the rows or the columns. The table keeps the selected row, the row with
+/// an open menu, and the widths of the columns.
 pub fn update<D: Columns>(
     state: &Entity<TableState<D>>,
     cx: &mut App,
@@ -65,8 +67,19 @@ pub fn update<D: Columns>(
                 state.delegate_mut().widths().set(key, width);
             }
         }
+        // GPUI Kit follows only the selected row.
+        let marked = state.right_clicked_row();
+        let marked = marked.and_then(|row| Some((row, state.delegate().row_key(row, cx)?)));
         change(state.delegate_mut());
         state.refresh(cx);
+        if let Some((row, key)) = marked {
+            let table = state.delegate();
+            let is_marked = |row: &usize| table.row_key(*row, cx).as_ref() == Some(&key);
+            // Two rows can have the same key, so the current row comes first.
+            let mut rows = iter::once(row).chain(0..table.rows_count(cx));
+            let row = rows.find(is_marked);
+            state.set_right_clicked_row(row, cx);
+        }
     });
 }
 
