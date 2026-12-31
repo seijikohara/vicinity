@@ -242,7 +242,8 @@ Click a device to see its details:
 | Name | Enter your own name. To restore the detected name, clear the field. |
 | Kind | Select the correct kind if the estimate is wrong. **Automatic** restores the estimate. |
 | **Notes** | Your own text |
-| **Check ports** | Tries 100 common ports of the device, and lists the open ones. The device must still have the same address. |
+| **Check ports** | Tries the selected ports of the device, and lists the open ones. The device must still have the same address. |
+| **Identify services** | Asks the open ports for their products, versions, and certificates. The button appears after a check that found an open port. |
 | **Wake** | Sends a wake message to a sleeping device |
 | **Mark as known** | Removes the label **New** |
 | **Forget…** | Deletes the record of the device. A later scan can find the device again as a new device. |
@@ -254,6 +255,54 @@ Click a device to see its details:
 
 - **Open ports:** For some open ports, Vicinity shows a button: **Open in Browser**, **Connect with SSH**, **Show Files in Finder**, or **Share Screen**.
 - **After a restart:** Vicinity does not store the model and the services. To see both after a restart, scan the network again.
+
+### Check the ports of a device
+
+1. Click the device in the list.
+2. Select the ports in the menu below **Check ports**.
+3. Click **Check ports**.
+
+| Selection | Ports |
+| --- | --- |
+| **Common ports** | 100 ports that devices at home and in an office use most. The selection is the default. |
+| **Ports 1 to 1,023** | The ports that the registry IANA reserves for services of a system |
+| **All ports** | All 65,535 ports |
+| **Own ports** | The ports that you enter, such as `22, 80, 8000-8100` |
+
+- **Memory:** Vicinity remembers your selection and your own ports for all devices.
+- **Order:** Vicinity checks the common ports of the selection first.
+- **Progress:** The open ports appear during the check. After two seconds, Vicinity also estimates the rest of the time.
+- **Stop:** **Stop** ends the check within one second and keeps the open ports in the list.
+- **Names:** Vicinity shows the usual service of a known port. A port without a name has no widespread purpose.
+- **Long list:** The details show at most 200 open ports.
+
+A small device can stop to answer if the device receives many connections at once. Vicinity therefore adapts the check to the device:
+
+| Situation | Reaction |
+| --- | --- |
+| Start | At most 12 connections at once, and up to 1 second for an answer |
+| The device answers without delay. | Vicinity increases the number of connections step by step, up to 64. |
+| An answer is absent, although the device answered at least half of the latest ports. | Vicinity halves the number of connections, down to 2, and tries the port once more. |
+| Vicinity knows the response time of the device. | The time for an answer is four times the response time, from 150 milliseconds to 1 second. |
+| None of the first 200 ports answers. | Vicinity stops. To check the other ports, click **Continue anyway**. |
+
+### Identify the services
+
+1. [Check the ports](#check-the-ports-of-a-device) of the device.
+2. Click **Identify services** below the open ports.
+
+| Service | Result |
+| --- | --- |
+| SSH, FTP, mail, MySQL, MariaDB, VNC, or Telnet | The product and the version, such as `OpenSSH 9.7`, or the text of the service |
+| Web server | The product, the version, and the title of the page |
+| Encrypted service | The name in the certificate, the issuer, and the end of the validity |
+
+- **Origin of the texts:** The device writes the texts itself, and Vicinity does not verify the texts or the certificate.
+- **No judgment:** Vicinity does not search for vulnerabilities, old versions, or weak settings.
+- **Printer:** Vicinity sends nothing to the ports 9100 to 9107, because a printer prints each text that arrives.
+- **After another check:** A new check removes the results.
+
+[What Vicinity sends](#identify-services) lists the content of the requests.
 
 ### Understand private addresses
 
@@ -345,7 +394,7 @@ To restore the servers, click **Use the defaults**.
 
 | Permission | Purpose | Effect without the permission |
 | --- | --- | --- |
-| **Local Network** | Vicinity sends messages to your router and to the devices on your network. | The measurement of the router, the scan, **Check ports**, and **Wake** do not work. The page **Wi-Fi** and the measurements of the Internet work. |
+| **Local Network** | Vicinity sends messages to your router and to the devices on your network. | The measurement of the router, the scan, **Check ports**, **Identify services**, and **Wake** do not work. The page **Wi-Fi** and the measurements of the Internet work. |
 | **Location Services** | macOS shows the names of Wi-Fi networks only to apps that can use your location. | The names and the BSSIDs are absent, and Vicinity uses the region in System Settings as the country. The channels, the signals, and the advice work. |
 
 Vicinity does not read your position. The app uses **Location Services** only to get the names, the BSSIDs, and the country of the networks.
@@ -407,14 +456,33 @@ Vicinity does not send the addresses of your devices to a name server outside yo
 
 ### Check ports and wake
 
-**Check ports** opens a connection to 100 common ports of the selected device:
+**Check ports** opens a connection to each selected port of the device:
 
 - **Content:** Vicinity sends no data over the connections and does not try passwords.
+- **Second try:** If a port does not answer, but the device answered at least half of the latest ports, Vicinity connects to the port once more.
 - **Comparison of the device:** Your router can give the address of a device to another device. Vicinity therefore first compares the hardware address (MAC) in the address table of macOS.
 - **Missing entry:** If the table does not contain the device, Vicinity sends one echo request to the address.
 - **Another device:** Vicinity opens no connection if another device uses the address.
+- **Long check:** Vicinity compares the hardware address and the network again every minute.
 
 **Wake** sends three messages to all devices on your network. Only the selected device reacts to the messages.
+
+### Identify services
+
+**Identify services** connects to the open ports in the list, to at most 4 ports at once:
+
+| Step | Content |
+| --- | --- |
+| Vicinity connects, and waits for 1.5 seconds. | No data. If the service sends a text, Vicinity reads the text and sends nothing. |
+| The service sends nothing. | One request for a web page (`GET /`) with the address of the device, the port, and the name `Vicinity` |
+| The port is known for encryption, such as 443 or 8443. | The same request over TLS. A mail or FTP server with encryption gets no request. |
+| The service rejects the request, because the service requires encryption. | A second connection with the same request over TLS |
+| A port that is known for encryption has none. | A second connection with the same request without encryption |
+
+- **No secrets:** Vicinity sends no passwords, no names of your devices, and no other kind of request.
+- **Limits:** Vicinity spends at most 5 seconds on each port and reads at most 256 KB from each connection. A text has at most 200 characters.
+- **Certificates:** Vicinity accepts each certificate, because the request contains no secret.
+- **Comparison of the device:** The rules of **Check ports** apply.
 
 ### Comparison of the network
 
@@ -422,7 +490,7 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 
 | Operation | Network |
 | --- | --- |
-| A scan, **Check ports**, and **Wake** | The network of the list |
+| A scan, **Check ports**, **Identify services**, and **Wake** | The network of the list |
 | A speed test | The network of the measurements |
 
 ## What Vicinity stores
@@ -461,6 +529,9 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 | **The connection of this Mac changed** | Vicinity sent nothing, because the list showed another network. Look at the current list, and try again. |
 | **Another device uses the address of this device now** | Scan the network again, and select the device in the updated list. |
 | **The device does not answer** | Make sure that the device is on, and scan the network again. |
+| **The device does not answer. Vicinity stopped after 200 of … ports.** | Make sure that the device is on. If a firewall protects the device, click **Continue anyway**. |
+| **… is not a port** or **… ends before it starts** | Correct the entry in **Own ports**. Enter numbers from 1 to 65535, or ranges such as `8000-8100`. |
+| **The service told nothing about itself** | The service uses a protocol that Vicinity does not know. The name of the port shows the usual service. |
 | **Vicinity cannot wake …** | Read the reason below the message. Scan the network, and try again. |
 
 ### Files

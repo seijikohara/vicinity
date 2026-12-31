@@ -25,6 +25,7 @@ Vicinity is a network and Wi-Fi scanner for Macs with Apple silicon.
 - **Next steps:** Each finding explains the problem in plain words, shows the measured values, and lists what you can do.
 - **Speed:** A test measures the download speed, the upload speed, and the delay under load. The test runs only when you start it.
 - **Devices:** A scan finds the devices on your network with their names, manufacturers, models, and services. Vicinity estimates the kind of each device and shows the reasons.
+- **Ports:** A check of one device finds its open ports among 100 common ports, a range, or all 65,535 ports. On request, Vicinity also identifies the services behind the open ports.
 - **Unknown devices:** Vicinity remembers your devices and marks each device that appears for the first time. You can add names and notes.
 - **Wi-Fi channels:** A chart shows the networks nearby with the width of their channels. Vicinity recommends a channel and gives the reason.
 - **Local records:** Vicinity contains no account and no telemetry. Your devices and measurements stay on your Mac, and [Privacy](#privacy) lists every connection.
@@ -132,7 +133,7 @@ The measurements start when you open the app.
 | Send the results to your provider | Click **Copy report**, and paste the text into a message. |
 | Find the devices on your network | Press <kbd>⌘2</kbd>, and click **Scan**. |
 | Name a device | Click the device, and change the name in the details. |
-| See which services a device offers | Click the device, and click **Check ports**. |
+| See which services a device offers | Click the device, and click **Check ports**. For the products and the versions, click **Identify services**. |
 | Find a less busy Wi-Fi channel | Press <kbd>⌘3</kbd>, and read the advice below the chart. |
 | Find a command | Press <kbd>⌘K</kbd>. |
 
@@ -158,7 +159,9 @@ Vicinity sends no measurements, no names, and no records to anyone. The app cont
 | `captive.apple.com` | Every 30 seconds, or every 5 seconds without a connection | An unencrypted request for a web page, which finds sign-in pages |
 | Servers of Apple for speed tests | Only after you click **Measure the speed** | As much data as your connection permits for up to 30 seconds |
 | The devices on your network | Only during a scan | Short messages to at most 1,022 addresses and to all devices of your own network, also over IPv6 |
-| One device that you select | Only after you click **Check ports** or **Wake** | An echo request and connections to 100 ports, or a wake message |
+| One device that you select | Only after you click **Check ports** | An echo request, and connections without data to the ports that you select |
+| The open ports of the device | Only after you click **Identify services** | A request for a web page to each port whose service does not speak first, except for printing ports |
+| The device | Only after you click **Wake** | A wake message |
 
 - **Stop the regular requests:** Click **Pause**, or close the window.
 - **Stop the requests to `captive.apple.com`:** Turn off **Look for a sign-in page** in the settings.
@@ -175,6 +178,7 @@ Vicinity sends no measurements, no names, and no records to anyone. The app cont
 - **Devices that left:** macOS keeps the address of a device for up to 20 minutes. Until then, the list shows the device with the state **No answer**, like a device that sleeps or ignores requests.
 - **Estimated values:** The kind of a device is an estimate from its model, names, services, and manufacturer.
 - **Private addresses:** A private hardware address (MAC) does not reveal the manufacturer. A device can change the address and then appears as a new device.
+- **Ports of a device with a firewall:** A device can ignore connections. Vicinity shows only the ports that accept a connection, and does not check UDP ports.
 - **Company networks:** Some companies forbid scans. Ask the administrator before you scan the network of a company.
 
 ### Wi-Fi
