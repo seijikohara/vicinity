@@ -832,8 +832,18 @@ impl Scan<'_> {
                 break;
             }
             thread::scope(|scope| {
-                for location in group {
-                    scope.spawn(|| self.read_description(location, reports));
+                let threads: Vec<_> = group
+                    .iter()
+                    .map(|location| scope.spawn(|| self.read_description(location)))
+                    .collect();
+                // The first description of a device sets its name, so the reports
+                // follow the ports and not the speed of the answers.
+                for thread in threads {
+                    match thread.join() {
+                        Ok(Some(description)) => report(reports, Report::Found(description)),
+                        Ok(None) => {}
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    }
                 }
             });
         }
@@ -845,23 +855,17 @@ impl Scan<'_> {
         matches!(address, IpAddr::V4(address) if self.range.contains(address))
     }
 
-    fn read_description(&self, location: &Location, reports: &Reports) {
+    fn read_description(&self, location: &Location) -> Option<Observation> {
         if !self.may_send() {
-            return;
+            return None;
         }
         let host = location.server.to_string();
-        let page = web::fetch(location.server, &host, &location.path, DESCRIPTION_TIMEOUT);
-        let Ok(page) = page else {
-            return;
-        };
-        if let Ok(description) = ssdp::parse_description(&String::from_utf8_lossy(&page.body)) {
-            let address = location.server.ip();
-            let upnp = Observation::Upnp {
-                address,
-                description,
-            };
-            report(reports, Report::Found(upnp));
-        }
+        let page = web::fetch(location.server, &host, &location.path, DESCRIPTION_TIMEOUT).ok()?;
+        let description = ssdp::parse_description(&String::from_utf8_lossy(&page.body)).ok()?;
+        Some(Observation::Upnp {
+            address: location.server.ip(),
+            description,
+        })
     }
 
     /// Asks each device in the range for its Windows name.
@@ -1783,6 +1787,52 @@ mod tests {
             drop(sender);
             assert!(receiver.into_iter().count() > 0);
         }
+    }
+
+    #[test]
+    fn reports_the_upnp_descriptions_of_a_device_in_a_fixed_order() {
+        // The device at the lower port needs more time for its answer.
+        let mut servers = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        servers.sort_by_key(|server| server.local_addr().unwrap());
+        let locations = servers
+            .each_ref()
+            .map(|server| server.local_addr().unwrap());
+        let answers = [("First", POLL_INTERVAL * 3), ("Second", Duration::ZERO)];
+        for (server, (name, delay)) in servers.into_iter().zip(answers) {
+            thread::spawn(move || {
+                let (mut stream, _) = server.accept().unwrap();
+                _ = stream.read(&mut [0; 1024]).unwrap();
+                thread::sleep(delay);
+                let body =
+                    format!("<root><device><friendlyName>{name}</friendlyName></device></root>");
+                write!(stream, "HTTP/1.1 200 OK\r\n\r\n{body}").unwrap();
+            });
+        }
+        let searches = AtomicUsize::new(0);
+        let mut endpoints = FakeDevice::start().endpoints;
+        endpoints.upnp = serve(move |_| {
+            let location = locations[searches.fetch_add(1, Ordering::Relaxed) % 2];
+            Some(format!("HTTP/1.1 200 OK\r\nLOCATION: http://{location}/\r\n\r\n").into_bytes())
+        });
+        let interface = loopback();
+        let scan = Scan {
+            interface: &interface,
+            range: interface.ipv4[0].default_range(),
+            control: &Control::default(),
+            endpoints,
+            pacer: Pacer::new(MESSAGES_PER_SECOND),
+        };
+        let (sender, receiver) = mpsc::channel();
+        scan.ask_upnp(&sender).unwrap();
+        drop(sender);
+        let names: Vec<_> = receiver
+            .into_iter()
+            .map(|report| match report {
+                Report::Found(Observation::Upnp { description, .. }) => description.name.unwrap(),
+                _ => panic!("an unexpected report"),
+            })
+            .collect();
+        assert_eq!(names, ["First", "Second"]);
     }
 
     #[test]

@@ -186,6 +186,7 @@ impl Device {
         self.classification.kind
     }
 
+    /// Adds the facts about the same device, except the texts of [`Texts`].
     fn merge(&mut self, other: Self) {
         fn fill<T>(target: &mut Option<T>, source: Option<T>) {
             if target.is_none() {
@@ -195,10 +196,6 @@ impl Device {
         for address in other.addresses {
             self.add_address(address);
         }
-        fill(&mut self.name, other.name);
-        fill(&mut self.host_name, other.host_name);
-        fill(&mut self.manufacturer, other.manufacturer);
-        fill(&mut self.model, other.model);
         fill(&mut self.upnp_kind, other.upnp_kind);
         fill(&mut self.latency, other.latency);
         self.add_services(&other.services);
@@ -291,6 +288,104 @@ pub enum Observation {
     },
 }
 
+/// The source of a text, from the weakest to the best one. The threads of a scan
+/// finish in any order, so the order of the answers must not select a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    /// A device other than a computer describes itself through WS-Discovery.
+    WsDiscovery,
+    Upnp,
+    /// A computer tells its name through WS-Discovery. UPnP names only the media
+    /// library of a computer.
+    WsDiscoveryComputer,
+    /// The name server can know an automatic name, but other devices reach the
+    /// device with the name.
+    NameServer,
+    NetBios,
+    /// The user usually chose the name.
+    Bonjour,
+    /// macOS knows the name of this Mac.
+    ThisMac,
+}
+
+/// A text of a device with its source.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Text(Option<(Source, String)>);
+
+impl Text {
+    /// Keeps the text of the better source. The first text of a source stays,
+    /// but Bonjour completes its announcements during a scan.
+    fn add(&mut self, source: Source, text: Option<String>) {
+        let Some(text) = text else { return };
+        let is_better = self.0.as_ref().is_none_or(|(known, _)| {
+            source > *known || (source == *known && source == Source::Bonjour)
+        });
+        if is_better {
+            self.0 = Some((source, text));
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        if let Some((source, text)) = other.0 {
+            self.add(source, Some(text));
+        }
+    }
+
+    fn value(&self) -> Option<String> {
+        self.0.as_ref().map(|(_, text)| text.clone())
+    }
+}
+
+/// The texts of a device that several sources know.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Texts {
+    name: Text,
+    host_name: Text,
+    manufacturer: Text,
+    model: Text,
+}
+
+impl Texts {
+    fn merge(&mut self, other: Self) {
+        self.name.merge(other.name);
+        self.host_name.merge(other.host_name);
+        self.manufacturer.merge(other.manufacturer);
+        self.model.merge(other.model);
+    }
+}
+
+/// A device with the sources of its texts.
+#[derive(Clone, Debug)]
+struct Entry {
+    device: Device,
+    texts: Texts,
+}
+
+impl Entry {
+    fn new(address: IpAddr) -> Self {
+        Self {
+            device: Device::new(address),
+            texts: Texts::default(),
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.device.merge(other.device);
+        self.texts.merge(other.texts);
+    }
+
+    /// Calculates the values that depend on other values.
+    fn update(&mut self) {
+        let device = &mut self.device;
+        device.name = self.texts.name.value();
+        device.host_name = self.texts.host_name.value();
+        device.manufacturer = self.texts.manufacturer.value();
+        device.model = self.texts.model.value();
+        device.vendor = device.mac.and_then(vendor).map(String::from);
+        device.classification = classify(device);
+    }
+}
+
 /// Combines the facts about each device.
 ///
 /// Two addresses belong to the same device if they have the same hardware
@@ -299,7 +394,7 @@ pub enum Observation {
 pub struct DeviceCollector {
     /// Merged devices leave an empty place, so the numbers of the others stay
     /// valid.
-    devices: Vec<Option<Device>>,
+    devices: Vec<Option<Entry>>,
     by_address: HashMap<IpAddr, usize>,
     by_mac: HashMap<MacAddress, usize>,
 }
@@ -335,19 +430,19 @@ impl DeviceCollector {
             | Observation::Router(address) => self.find(*address, None),
             Observation::AskedOverIpv6(address) => self.find((*address).into(), None),
         };
-        let device = self.devices[index].as_mut()?;
-        let before = device.clone();
-        apply(device, observation);
-        device.vendor = device.mac.and_then(vendor).map(String::from);
-        device.classification = classify(device);
+        let entry = self.devices[index].as_mut()?;
+        let before = entry.device.clone();
+        apply(entry, observation);
+        entry.update();
         let is_new = self.by_address.len() > count;
-        (is_new || *device != before).then_some(device)
+        (is_new || entry.device != before).then_some(&entry.device)
     }
 
     /// Returns all devices. The router and this Mac come first, then the others
     /// in the order of their addresses.
     pub fn devices(&self) -> Vec<Device> {
-        let mut devices: Vec<_> = self.devices.iter().flatten().cloned().collect();
+        let entries = self.devices.iter().flatten();
+        let mut devices: Vec<_> = entries.map(|entry| entry.device.clone()).collect();
         devices.sort_by_key(|device| (!device.is_router, !device.is_this_mac, device.addresses[0]));
         devices
     }
@@ -356,20 +451,19 @@ impl DeviceCollector {
     /// new position.
     fn find(&mut self, address: IpAddr, mac: Option<MacAddress>) -> usize {
         let index = *self.by_address.entry(address).or_insert_with(|| {
-            self.devices.push(Some(Device::new(address)));
+            self.devices.push(Some(Entry::new(address)));
             self.devices.len() - 1
         });
         let Some(mac) = mac else {
             return index;
         };
-        let known = self.devices[index].as_ref().and_then(|device| device.mac);
+        let known = self.mac(index);
         if known.is_some_and(|known| known != mac) {
             // The address moved to another device.
             let owner = *self.by_mac.entry(mac).or_insert_with(|| {
-                self.devices.push(Some(Device {
-                    mac: Some(mac),
-                    ..Device::new(address)
-                }));
+                let mut entry = Entry::new(address);
+                entry.device.mac = Some(mac);
+                self.devices.push(Some(entry));
                 self.devices.len() - 1
             });
             self.move_address(address, index, owner);
@@ -377,18 +471,22 @@ impl DeviceCollector {
         }
         let owner = *self.by_mac.entry(mac).or_insert(index);
         let index = self.join(owner, index);
-        if let Some(device) = &mut self.devices[index] {
-            device.mac = Some(mac);
+        if let Some(entry) = &mut self.devices[index] {
+            entry.device.mac = Some(mac);
         }
         index
     }
 
+    fn mac(&self, index: usize) -> Option<MacAddress> {
+        self.devices[index].as_ref()?.device.mac
+    }
+
     fn move_address(&mut self, address: IpAddr, from: usize, to: usize) {
         self.by_address.insert(address, to);
-        if let Some(device) = &mut self.devices[to] {
-            device.add_address(address);
+        if let Some(entry) = &mut self.devices[to] {
+            entry.device.add_address(address);
         }
-        if let Some(device) = &mut self.devices[from]
+        if let Some(Entry { device, .. }) = &mut self.devices[from]
             && device.addresses.len() > 1
         {
             device.addresses.retain(|other| *other != address);
@@ -401,25 +499,25 @@ impl DeviceCollector {
         if first == second {
             return first;
         }
-        let mac = |index: usize| self.devices[index].as_ref().and_then(|device| device.mac);
-        let (target, source) = match (mac(first), mac(second)) {
+        let (target, source) = match (self.mac(first), self.mac(second)) {
             (Some(_), Some(_)) => return first,
             (None, Some(_)) => (second, first),
             _ => (first, second),
         };
         if let Some(merged) = self.devices[source].take() {
-            for address in &merged.addresses {
+            for address in &merged.device.addresses {
                 self.by_address.insert(*address, target);
             }
-            if let Some(device) = &mut self.devices[target] {
-                device.merge(merged);
+            if let Some(entry) = &mut self.devices[target] {
+                entry.merge(merged);
             }
         }
         target
     }
 }
 
-fn apply(device: &mut Device, observation: Observation) {
+fn apply(entry: &mut Entry, observation: Observation) {
+    let Entry { device, texts } = entry;
     device.has_answered |= match observation {
         Observation::Echo { .. }
         | Observation::Bonjour(_)
@@ -437,42 +535,50 @@ fn apply(device: &mut Device, observation: Observation) {
         Observation::Echo { latency, .. } => device.latency = Some(latency),
         Observation::AskedOverIpv6(_) => device.is_asked_over_ipv6 = true,
         Observation::Bonjour(host) => {
-            device.name = host.name.or_else(|| device.name.take());
-            device.host_name = Some(host.host_name);
-            device.model = host.model.or_else(|| device.model.take());
-            device.manufacturer = host.manufacturer.or_else(|| device.manufacturer.take());
+            texts.name.add(Source::Bonjour, host.name);
+            let host_name = Some(host.host_name);
+            texts.host_name.add(Source::Bonjour, host_name);
+            texts.model.add(Source::Bonjour, host.model);
+            texts.manufacturer.add(Source::Bonjour, host.manufacturer);
             device.add_services(&host.services);
         }
         Observation::Upnp { description, .. } => {
-            device.name = device.name.take().or(description.name);
-            device.model = device.model.take().or(description.model);
-            device.manufacturer = device.manufacturer.take().or(description.manufacturer);
+            texts.name.add(Source::Upnp, description.name);
+            texts.model.add(Source::Upnp, description.model);
+            let manufacturer = description.manufacturer;
+            texts.manufacturer.add(Source::Upnp, manufacturer);
             device.upnp_kind = device.upnp_kind.take().or(description.kind);
         }
         Observation::NetBios { status, .. } => {
             device.has_netbios = true;
-            device.host_name = device.host_name.take().or(Some(status.name));
+            texts.host_name.add(Source::NetBios, Some(status.name));
         }
         Observation::WsDiscovery { description, .. } => {
             device.has_ws_discovery = true;
             device.add_ws_discovery_types(&description.types);
+            let name_source = if description.types.contains(&DeviceType::Computer) {
+                Source::WsDiscoveryComputer
+            } else {
+                Source::WsDiscovery
+            };
             let computer_name = description.computer_name;
-            device.host_name = device.host_name.take().or(computer_name.clone());
+            texts.host_name.add(name_source, computer_name.clone());
             // The name server can know an automatic name instead of the name of
             // the computer, so the name for the user also has the value.
             let name = computer_name.or(description.name);
-            device.name = device.name.take().or(name);
-            device.model = device.model.take().or(description.model);
-            device.manufacturer = device.manufacturer.take().or(description.manufacturer);
+            texts.name.add(name_source, name);
+            texts.model.add(Source::WsDiscovery, description.model);
+            let manufacturer = description.manufacturer;
+            texts.manufacturer.add(Source::WsDiscovery, manufacturer);
         }
         Observation::ReverseName { name, .. } => {
             let label = name.split('.').next().unwrap_or(&name).to_owned();
-            device.host_name = device.host_name.take().or(Some(label));
+            texts.host_name.add(Source::NameServer, Some(label));
         }
         Observation::Router(_) => device.is_router = true,
         Observation::ThisMac { name, .. } => {
             device.is_this_mac = true;
-            device.name = name.or_else(|| device.name.take());
+            texts.name.add(Source::ThisMac, name);
         }
     }
 }
@@ -609,6 +715,125 @@ mod tests {
         ]);
         assert_eq!(devices[0].name.as_deref(), Some("Living room"));
         assert_eq!(devices[0].host_name.as_deref(), Some("tv"));
+    }
+
+    /// Returns each order of `items`.
+    fn orders<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
+        if items.is_empty() {
+            return vec![Vec::new()];
+        }
+        let mut orders = Vec::new();
+        for index in 0..items.len() {
+            let mut others = items.to_vec();
+            let first = others.remove(index);
+            for mut order in self::orders(&others) {
+                order.insert(0, first.clone());
+                orders.push(order);
+            }
+        }
+        orders
+    }
+
+    fn upnp(name: &str, manufacturer: &str, model: &str, kind: &str) -> Observation {
+        Observation::Upnp {
+            address: address(9),
+            description: UpnpDescription {
+                name: Some(name.into()),
+                manufacturer: Some(manufacturer.into()),
+                model: Some(model.into()),
+                kind: Some(kind.into()),
+            },
+        }
+    }
+
+    #[test]
+    fn the_order_of_the_answers_does_not_change_a_printer() {
+        let answers = [
+            upnp("Office printer", "Example", "P-100", "Printer"),
+            Observation::WsDiscovery {
+                address: address(9),
+                description: DeviceDescription {
+                    types: vec![DeviceType::Printer],
+                    name: Some("Example P-100 Series".into()),
+                    manufacturer: Some("Example Corporation".into()),
+                    model: Some("P-100 Series".into()),
+                    ..DeviceDescription::default()
+                },
+            },
+            neighbor(address(9), MAC),
+        ];
+        let expected = collect(answers.clone());
+        assert_eq!(expected[0].name.as_deref(), Some("Office printer"));
+        assert_eq!(expected[0].manufacturer.as_deref(), Some("Example"));
+        assert_eq!(expected[0].model.as_deref(), Some("P-100"));
+        for order in orders(&answers) {
+            assert_eq!(collect(order), expected);
+        }
+    }
+
+    #[test]
+    fn the_order_of_the_answers_does_not_change_a_computer() {
+        let answers = [
+            upnp(
+                "STUDIO-PC: Anna:",
+                "Microsoft Corporation",
+                "Windows Media Player Sharing",
+                "MediaServer",
+            ),
+            Observation::WsDiscovery {
+                address: address(9),
+                description: DeviceDescription {
+                    types: vec![DeviceType::Computer],
+                    computer_name: Some("STUDIO-PC".into()),
+                    ..DeviceDescription::default()
+                },
+            },
+            Observation::NetBios {
+                address: address(9),
+                status: NodeStatus {
+                    name: "STUDIO-NETBIOS".into(),
+                    group: None,
+                    mac: None,
+                    is_file_server: false,
+                },
+            },
+            Observation::ReverseName {
+                address: address(9),
+                name: "dhcp-9.example.com".into(),
+            },
+        ];
+        let expected = collect(answers.clone());
+        assert_eq!(expected[0].name.as_deref(), Some("STUDIO-PC"));
+        assert_eq!(expected[0].host_name.as_deref(), Some("STUDIO-NETBIOS"));
+        let model = expected[0].model.as_deref();
+        assert_eq!(model, Some("Windows Media Player Sharing"));
+        for order in orders(&answers) {
+            assert_eq!(collect(order), expected);
+        }
+    }
+
+    #[test]
+    fn a_merged_device_keeps_the_values_of_the_better_source() {
+        let answer = Observation::WsDiscovery {
+            address: ipv6(),
+            description: DeviceDescription {
+                name: Some("Example P-100 Series".into()),
+                model: Some("P-100 Series".into()),
+                ..DeviceDescription::default()
+            },
+        };
+        let answers = [
+            upnp("Office printer", "Example", "P-100", "Printer"),
+            answer,
+            neighbor(address(9), MAC),
+            neighbor(ipv6(), MAC),
+        ];
+        for order in orders(&answers) {
+            let devices = collect(order);
+            assert_eq!(devices.len(), 1);
+            assert_eq!(devices[0].name.as_deref(), Some("Office printer"));
+            assert_eq!(devices[0].model.as_deref(), Some("P-100"));
+        }
     }
 
     #[test]
