@@ -82,6 +82,7 @@ flowchart TD
 | `crates/vicinity_core/src/ports.rs` | Lists the ports with their usual services, and reads the ports of the user |
 | `crates/vicinity_core/src/port_pace.rs` | Limits the number of connections of a port check |
 | `crates/vicinity_core/src/identification.rs` | Recognizes the product behind an open port |
+| `crates/vicinity_core/src/text.rs` | Shortens the texts of other devices, and removes hidden characters |
 | `crates/vicinity_core/src/protocol` | Reads and writes DNS, HTTP, ICMP, mDNS, NetBIOS, SSDP, wake, and WS-Discovery messages |
 | `crates/vicinity_macos/src/monitor.rs` | Runs the measurements of the connection |
 | `crates/vicinity_macos/src/speed.rs` | Runs the speed test of macOS, and ends the test on demand |

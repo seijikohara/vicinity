@@ -25,7 +25,9 @@ Vicinity is a network and Wi-Fi scanner for Macs with Apple silicon.
 - **Next steps:** Each finding explains the problem in plain words, shows the measured values, and lists what you can do.
 - **Speed:** A test measures the download speed, the upload speed, and the delay under load. The test runs only when you start it.
 - **Devices:** A scan finds the devices on your network with their names, manufacturers, models, and services. Vicinity estimates the kind of each device and shows the reasons.
-- **Ports:** A check of one device finds its open ports among 100 common ports, a range, or all 65,535 ports. On request, Vicinity also identifies the services behind the open ports.
+- **Windows computers and printers:** A scan asks Windows computers, printers, and scanners for their names. Printers and scanners also tell their manufacturers and models.
+- **Ports:** A check of one device finds its open ports. Select 100 common ports, the ports 1 to 1,023, all 65,535 ports, or your own ports.
+- **Services:** After a click, Vicinity asks the open ports of a device for their services. The list shows the products, versions, titles of web pages, and certificates.
 - **Unknown devices:** Vicinity remembers your devices and marks each device that appears for the first time. You can add names and notes.
 - **Wi-Fi channels:** A chart shows the networks nearby with the width of their channels. Vicinity recommends a channel and gives the reason.
 - **Interfaces:** A page shows each network interface of your Mac with its addresses, router, name servers, link speed, transferred data, and errors.
@@ -167,7 +169,7 @@ Vicinity sends no measurements, no names, and no records to anyone. The app cont
 | Servers of Apple for speed tests | Only after you click **Measure the speed** | As much data as your connection permits for up to 30 seconds |
 | The devices on your network | Only during a scan | Short messages to at most 1,022 addresses and to all devices of your own network, also over IPv6. Requests for the descriptions of the devices |
 | One device that you select | Only after you click **Check ports** | An echo request, and connections without data to the ports that you select |
-| The open ports of the device | Only after you click **Identify services** | A request for a web page to each port whose service does not speak first, except for printing ports |
+| The open ports of the device | Only after you click **Identify services** | A request for the start page to each port whose service does not speak first, except for printing ports. A second connection if a port requires encryption, or if a port that is known for encryption has none |
 | The device | Only after you click **Wake** | A wake message |
 
 - **Stop the regular requests:** Click **Pause**, or close the window.

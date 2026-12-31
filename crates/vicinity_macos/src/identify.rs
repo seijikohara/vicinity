@@ -66,8 +66,11 @@ const TIMES: Times = Times {
 ///
 /// Call the function only after a request of the user, and only for open ports. It
 /// connects to each port, and waits for a greeting. A silent port gets one web
-/// request for the start page. If the port requires encryption, the function
-/// connects again, and repeats the request over TLS.
+/// request for the start page. The function connects again in two cases:
+///
+/// - The port requires encryption. The function repeats the request over TLS.
+/// - A port that is known for TLS has none. The first connection contains only the
+///   start of TLS, and the second one contains the request.
 ///
 /// The function sends no names, no passwords, and no other requests. A port for
 /// raw printing gets no request, because the printer would print the text.

@@ -294,7 +294,12 @@ A small device can stop to answer if the device receives many connections at onc
 ### Identify the services
 
 1. [Check the ports](#check-the-ports-of-a-device) of the device.
-2. Click **Identify services** below the open ports.
+2. Click **Identify services** below the open ports. Vicinity never identifies the services without the click.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/devices-services-dark.png">
+  <img src="images/devices-services-light.png" alt="The details of a file server with four open ports. The ports show OpenSSH 9.7, nginx 1.27, the titles of two web pages, and a self-signed certificate.">
+</picture>
 
 | Service | Result |
 | --- | --- |
@@ -530,6 +535,7 @@ A scan contacts only the addresses of your own network:
 | A name server inside your network | Questions for the host names of the devices |
 
 - **Name servers:** Vicinity does not send the addresses of your devices to a name server outside your network.
+- **Order of the name servers:** Vicinity asks only one name server. A server that you entered in System Settings comes before the servers of the network.
 - **Descriptions:** Vicinity requests a description only from the address that answered. If the answer names another device, Vicinity does not contact the other device.
 
 ### Check ports and wake
@@ -547,15 +553,15 @@ A scan contacts only the addresses of your own network:
 
 ### Identify services
 
-**Identify services** connects to the open ports in the list, to at most 4 ports at once:
+After you click **Identify services**, Vicinity connects to the open ports in the list, to at most 4 ports at once:
 
 | Step | Content |
 | --- | --- |
 | Vicinity connects, and waits for 1.5 seconds. | No data. If the service sends a text, Vicinity reads the text and sends nothing. |
-| The service sends nothing. | One request for a web page (`GET /`) with the address of the device, the port, and the name `Vicinity` |
+| The service sends nothing. | A request for the start page (`GET /`) with the address of the device, the port, and the name `Vicinity` |
 | The port is known for encryption, such as 443 or 8443. | The same request over TLS. A mail or FTP server with encryption gets no request. |
-| The service rejects the request, because the service requires encryption. | A second connection with the same request over TLS |
-| A port that is known for encryption has none. | A second connection with the same request without encryption |
+| The service rejects the request, because the service requires encryption. | A second connection with the same request over TLS. The port therefore gets the request two times. |
+| A port that is known for encryption has none. | The start of a TLS connection, and then a second connection with the request without encryption |
 
 - **No secrets:** Vicinity sends no passwords, no names of your devices, and no other kind of request.
 - **Limits:** Vicinity spends at most 5 seconds on each port and reads at most 256 KB from each connection. A text has at most 200 characters.
