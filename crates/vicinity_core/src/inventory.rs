@@ -106,6 +106,10 @@ pub struct DeviceRecord {
     /// The number of scans since the latest scan with the device.
     #[serde(default)]
     missed_scans: u32,
+    /// Whether the device gave no answer to the latest scan that asked it. Only
+    /// the address table of macOS then contains the device.
+    #[serde(default)]
+    pub is_silent: bool,
     /// An older record that probably describes the same device. A device that
     /// changes its private hardware address looks like a new device.
     #[serde(default)]
@@ -177,6 +181,25 @@ pub enum Coverage {
     Part(ScanRange),
     /// The scan ended early, so a missing device proves nothing.
     Canceled,
+}
+
+impl Coverage {
+    /// Returns whether the scan asked `device` for an answer. Each scan asks all
+    /// devices over IPv6.
+    fn has_asked(self, device: &Device) -> bool {
+        match self {
+            Self::Complete(_) => true,
+            Self::Part(range) => {
+                let mut ipv4 = device.addresses.iter().filter_map(|address| match address {
+                    IpAddr::V4(address) => Some(*address),
+                    IpAddr::V6(_) => None,
+                });
+                let has_ipv4 = ipv4.clone().next().is_some();
+                !has_ipv4 || ipv4.any(|address| range.contains(address))
+            }
+            Self::Canceled => false,
+        }
+    }
 }
 
 impl Inventory {
@@ -279,6 +302,7 @@ impl NetworkRecord {
         let seen: BTreeSet<_> = devices.iter().map(Device::key).collect();
         for device in devices {
             let key = device.key();
+            let is_asked = coverage.has_asked(device);
             let resembles = self.find_similar(device, &seen);
             if let Some(record) = self.device_mut(&key) {
                 if !record.is_present {
@@ -295,7 +319,7 @@ impl NetworkRecord {
                         },
                     );
                 }
-                record.refresh(device, now);
+                record.refresh(device, is_asked, now);
             } else {
                 let is_new = self.has_asked_for(device);
                 if is_new {
@@ -315,6 +339,7 @@ impl NetworkRecord {
                     last_seen: now,
                     is_present: true,
                     missed_scans: 0,
+                    is_silent: is_asked && !device.has_answered,
                     resembles,
                 });
             }
@@ -354,7 +379,9 @@ impl NetworkRecord {
 }
 
 impl DeviceRecord {
-    fn refresh(&mut self, device: &Device, now: Timestamp) {
+    /// Adds the result of a scan. `is_asked` tells whether the scan asked the
+    /// device for an answer.
+    fn refresh(&mut self, device: &Device, is_asked: bool, now: Timestamp) {
         // A device does not announce its name in each scan. A label from the
         // address or the vendor does not replace a name.
         if device.name.is_some() || device.host_name.is_some() || self.host_name.is_none() {
@@ -370,12 +397,14 @@ impl DeviceRecord {
         self.last_seen = now;
         self.is_present = true;
         self.missed_scans = 0;
+        // Without a question, the earlier result stays valid.
+        self.is_silent = !device.has_answered && (is_asked || self.is_silent);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::{net::Ipv4Addr, time::Duration};
 
     use super::*;
     use crate::{
@@ -545,6 +574,65 @@ mod tests {
     }
 
     #[test]
+    fn marks_the_devices_that_do_not_answer() {
+        let answer = |last: u8| {
+            let mut collector = DeviceCollector::default();
+            let address = Ipv4Addr::new(192, 0, 2, last).into();
+            let mac = mac(last);
+            collector.observe(Observation::Neighbor(Neighbor { address, mac }));
+            collector.observe(Observation::Echo {
+                address,
+                latency: Duration::from_millis(3),
+            });
+            collector.devices()
+        };
+        let silent = |scans: &Scans, last: u8| {
+            let device = scans.network().device(&DeviceKey::Mac(mac(last)));
+            device.unwrap().is_silent
+        };
+        let table = devices(&[(mac(1), 1, None)]);
+        let mut scans = Scans::new();
+        // A canceled scan and a scan of another part did not ask the device.
+        scans.scan(&table, Coverage::Canceled);
+        assert!(!silent(&scans, 1));
+        scans.scan(&table, Coverage::Part(range(100, 254)));
+        assert!(!silent(&scans, 1));
+        scans.scan(&table, Coverage::Part(range(1, 99)));
+        assert!(silent(&scans, 1));
+        assert!(
+            scans
+                .network()
+                .device(&DeviceKey::Mac(mac(1)))
+                .unwrap()
+                .is_present
+        );
+        // The device also stays silent if a later scan does not ask it.
+        scans.scan(&table, Coverage::Canceled);
+        assert!(silent(&scans, 1));
+        scans.scan(&answer(1), Coverage::Canceled);
+        assert!(!silent(&scans, 1));
+        scans.scan(&table, complete());
+        assert!(silent(&scans, 1));
+        // The first scan with a device also marks the device.
+        scans.scan(&devices(&[(mac(2), 2, None)]), complete());
+        assert!(silent(&scans, 2));
+        scans.scan(&answer(3), complete());
+        assert!(!silent(&scans, 3));
+    }
+
+    #[test]
+    fn asks_all_devices_without_an_ipv4_address() {
+        let mut collector = DeviceCollector::default();
+        collector.observe(Observation::Neighbor(Neighbor {
+            address: IpAddr::from([0xfe80, 0, 0, 0, 0, 0, 0, 1]),
+            mac: mac(1),
+        }));
+        let mut scans = Scans::new();
+        scans.scan(&collector.devices(), Coverage::Part(range(1, 99)));
+        assert!(scans.network().devices[0].is_silent);
+    }
+
+    #[test]
     fn reports_another_address() {
         let mut scans = Scans::new();
         scans.scan(&devices(&[(mac(1), 1, None)]), complete());
@@ -654,8 +742,13 @@ mod tests {
         let ranges = serde_json::to_string(&scans.network().scanned).unwrap();
         let old = json.replace(&format!(",\"scanned\":{ranges}"), "");
         assert_ne!(old, json);
+        let old = old
+            .replace(",\"is_silent\":true", "")
+            .replace(",\"is_silent\":false", "");
+        assert!(!old.contains("is_silent"));
         let read: Inventory = serde_json::from_str(&old).unwrap();
         assert!(read.networks[0].scanned.is_empty());
+        assert!(!read.networks[0].devices[0].is_silent);
         assert_eq!(
             serde_json::from_str::<Inventory>("{}").unwrap(),
             Inventory::default()

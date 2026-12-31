@@ -106,6 +106,9 @@ pub struct Device {
     pub has_netbios: bool,
     /// The time until the latest answer.
     pub latency: Option<Duration>,
+    /// Whether the device itself sent an answer or an announcement. The address
+    /// tables and the name server can also contain a device that left.
+    pub has_answered: bool,
     /// Whether the device is the router.
     pub is_router: bool,
     /// Whether the device is this Mac.
@@ -128,6 +131,7 @@ impl Device {
             upnp_kind: None,
             has_netbios: false,
             latency: None,
+            has_answered: false,
             is_router: false,
             is_this_mac: false,
             classification: Classification::default(),
@@ -179,6 +183,7 @@ impl Device {
         fill(&mut self.latency, other.latency);
         self.add_services(&other.services);
         self.has_netbios |= other.has_netbios;
+        self.has_answered |= other.has_answered;
         self.is_router |= other.is_router;
         self.is_this_mac |= other.is_this_mac;
     }
@@ -373,6 +378,16 @@ impl DeviceCollector {
 }
 
 fn apply(device: &mut Device, observation: Observation) {
+    device.has_answered |= match observation {
+        Observation::Echo { .. }
+        | Observation::Bonjour(_)
+        | Observation::Upnp { .. }
+        | Observation::NetBios { .. }
+        | Observation::ThisMac { .. } => true,
+        Observation::Neighbor(_) | Observation::ReverseName { .. } | Observation::Router(_) => {
+            false
+        }
+    };
     match observation {
         Observation::Neighbor(_) => {}
         Observation::Echo { latency, .. } => device.latency = Some(latency),
@@ -537,6 +552,63 @@ mod tests {
         ]);
         assert_eq!(devices[0].name.as_deref(), Some("Living room"));
         assert_eq!(devices[0].host_name.as_deref(), Some("tv"));
+    }
+
+    #[test]
+    fn distinguishes_answers_from_entries_of_a_table() {
+        let has_answered = |observations: Vec<Observation>| collect(observations)[0].has_answered;
+        let address = address(9);
+        assert!(!has_answered(vec![
+            neighbor(address, MAC),
+            Observation::Router(address),
+            Observation::ReverseName {
+                address,
+                name: "dhcp-9.example.com".into(),
+            },
+        ]));
+        let answers = [
+            Observation::Echo {
+                address,
+                latency: Duration::from_millis(3),
+            },
+            Observation::Bonjour(BonjourHost {
+                addresses: vec![address],
+                ..BonjourHost::default()
+            }),
+            Observation::Upnp {
+                address,
+                description: UpnpDescription::default(),
+            },
+            Observation::NetBios {
+                address,
+                status: NodeStatus {
+                    name: "PC".into(),
+                    group: None,
+                    mac: None,
+                    is_file_server: false,
+                },
+            },
+            Observation::ThisMac {
+                address,
+                mac: None,
+                name: None,
+            },
+        ];
+        for answer in answers {
+            assert!(
+                has_answered(vec![neighbor(address, MAC), answer.clone()]),
+                "{answer:?}"
+            );
+        }
+        // An answer over IPv6 counts for the entire device.
+        assert!(has_answered(vec![
+            Observation::Echo {
+                address: ipv6(),
+                latency: Duration::from_millis(3),
+            },
+            neighbor(address, MAC),
+            neighbor(ipv6(), MAC),
+        ]));
     }
 
     #[test]

@@ -435,8 +435,8 @@ impl DevicesPage {
             let count = model.range().map_or(0, |range| range.count() as usize);
             Placeholder::new(IconName::Radar, "Find the devices on your network")
                 .explanation(format!(
-                    "A scan sends short messages to {} of your own network, and to no other \
-                     network.",
+                    "A scan sends short messages to {} and to all devices of your own network, \
+                     and to no other network.",
                     format::count(count, "address")
                 ))
                 .action(
@@ -791,6 +791,41 @@ mod tests {
         test.update(cx, |window, cx| window.click("Copy fe80::7a", cx));
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(text.as_deref(), Some("fe80::7a"));
+    }
+
+    #[gpui_kit::test]
+    fn a_device_without_an_answer_has_its_own_state(cx: &mut TestAppContext) {
+        let device = |last: u8| {
+            let mac = MacAddress::new([0x00, 0x03, 0x93, 0, 0, last]);
+            let address = [192, 168, 4, last].into();
+            Observation::Neighbor(Neighbor { address, mac })
+        };
+        let answer = Observation::Echo {
+            address: [192, 168, 4, 250].into(),
+            latency: Duration::from_millis(4),
+        };
+        let engine = DemoEngine {
+            visitors: observe([device(250), answer, device(251)]),
+            ..DemoEngine::default()
+        };
+        let test = TestWindow::open(cx, Page::Devices, engine);
+        test.update(cx, |window, cx| window.press("cmd-r", cx));
+        let states = page(&test, cx, |page, _| {
+            let rows = page.rows[16..].iter();
+            rows.map(|row| list::state(row, Timestamp::now()))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(states, ["Here now", "No answer"]);
+
+        // Only the details of the silent device explain the state.
+        test.update(cx, |window, cx| window.press("end", cx));
+        test.update(cx, |window, _| {
+            assert!(window.try_find("no-answer").is_some())
+        });
+        test.update(cx, |window, cx| window.press("up", cx));
+        test.update(cx, |window, _| {
+            assert!(window.try_find("no-answer").is_none())
+        });
     }
 
     #[gpui_kit::test]

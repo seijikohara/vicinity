@@ -84,9 +84,13 @@ impl EventEmitter<DevicesEvent> for Devices {}
 pub enum Presence {
     /// A recent scan found the device.
     Here,
-    /// The latest scan is too old for a statement.
+    /// The device gave no answer to the latest scan, but the address table of
+    /// macOS contains it.
+    Silent,
+    /// The latest scan is too old for a statement, or the running scan still
+    /// waits for an answer.
     Unknown,
-    /// The device did not answer the latest scan.
+    /// The latest scans did not find the device.
     Gone,
 }
 
@@ -450,10 +454,13 @@ impl Devices {
     }
 
     fn presence(&self, record: &DeviceRecord, now: Timestamp) -> Presence {
-        if self.scan.is_some() && self.details(&record.key).is_some() {
+        let has_answered = |device: &Device| device.has_answered;
+        if self.scan.is_some() && self.details(&record.key).is_some_and(has_answered) {
             Presence::Here
         } else if !record.is_present {
             Presence::Gone
+        } else if record.is_silent {
+            Presence::Silent
         } else if now.duration_since(record.last_seen) < FRESH {
             Presence::Here
         } else {
@@ -499,7 +506,11 @@ impl Devices {
                 kind: device.kind(),
                 vendor: device.manufacturer.clone().or(device.vendor.clone()),
                 address: main_address(&device.addresses),
-                presence: Presence::Here,
+                presence: if device.has_answered {
+                    Presence::Here
+                } else {
+                    Presence::Unknown
+                },
                 is_new: false,
                 last_seen: None,
                 is_this_mac: device.is_this_mac,
@@ -752,7 +763,12 @@ pub fn csv(devices: &[DeviceRecord]) -> String {
             mac_vendor(&device.key).unwrap_or_default(),
             addresses.join(" "),
             mac,
-            if device.is_present { "Here" } else { "Gone" }.to_owned(),
+            match (device.is_present, device.is_silent) {
+                (true, false) => "Here",
+                (true, true) => "No answer",
+                (false, _) => "Gone",
+            }
+            .to_owned(),
             format::date_time(device.first_seen),
             format::date_time(device.last_seen),
             device.notes.clone().unwrap_or_default(),
@@ -806,5 +822,6 @@ mod tests {
         let table = csv(devices);
         assert_eq!(table.lines().count(), devices.len() + 1);
         assert!(table.contains("Living room"));
+        assert_eq!(table.matches(",No answer,").count(), 1);
     }
 }

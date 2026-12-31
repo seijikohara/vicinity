@@ -1,6 +1,6 @@
 //! The devices of the invented network.
 
-use std::net::IpAddr;
+use std::{net::IpAddr, time::Duration};
 
 use jiff::{SignedDuration, Timestamp};
 use vicinity_core::{
@@ -214,7 +214,8 @@ pub fn present_devices() -> Vec<Device> {
     devices
 }
 
-/// Returns the devices that appeared today.
+/// Returns the devices that appeared today. The second device sleeps, so it does
+/// not answer.
 pub fn new_devices() -> Vec<Device> {
     let mut collector = DeviceCollector::default();
     for (last, mac) in [
@@ -226,6 +227,10 @@ pub fn new_devices() -> Vec<Device> {
             mac: MacAddress::new(mac),
         }));
     }
+    collector.observe(Observation::Echo {
+        address: address(114),
+        latency: Duration::from_millis(11),
+    });
     collector.devices()
 }
 

@@ -161,7 +161,7 @@ Vicinity stores the records of your devices in `~/Library/Application Support/Vi
 
 - **Size of a scan:** One scan covers at most a /22 network, which has 1,022 addresses. In a larger network, select one part after the other.
 - **Missing devices:** A scan can miss a device that sleeps or that ignores all requests. It finds most devices without an IPv4 address only if they answer a request to all devices.
-- **Devices that left:** macOS keeps the address of a device for up to 20 minutes. During this time, a scan can still show the device.
+- **Devices that left:** macOS keeps the address of a device for up to 20 minutes. During this time, the list shows the device with the state **No answer**. A device that sleeps or ignores requests has the same state.
 - **Estimated values:** The kind of a device is an estimate. Private MAC addresses do not reveal the manufacturer, and a device can change them.
 - **Names of Wi-Fi networks:** Without the location permission, macOS hides the names and the BSSIDs. The country then comes from the region in System Settings.
 - **Other Wi-Fi devices:** Vicinity shows access points. It cannot show the devices that use other Wi-Fi networks.

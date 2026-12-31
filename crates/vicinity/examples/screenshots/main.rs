@@ -199,6 +199,11 @@ const OTHER: &[Scene] = &[
         stage.press("down down down down down")?;
         stage.click(1_010., 290.)
     }),
+    Scene::new("other-devices-silent", Story::Good, |stage| {
+        stage.show(Page::Devices)?;
+        stage.press("cmd-r")?;
+        stage.press("end")
+    }),
     Scene::new("other-devices-scan", Story::Good, |stage| {
         stage.show(Page::Devices)?;
         stage.press("cmd-r")

@@ -183,7 +183,17 @@ To stop a scan, press <kbd>⌘.</kbd>.
 | **Shared address** | Two devices use the same address. |
 | **This Mac** | The device is your Mac. |
 | **Here now** | A scan found the device in the last 15 minutes. |
+| **No answer** | The latest scan asked the device, but got no answer. Only the address table of macOS contains the device. |
+| **No answer yet** | The first scan with the device still waits for an answer. |
 | **Seen … ago** | The last scan that found the device is older. |
+
+The state **No answer** has several possible causes:
+
+- The device left the network or is off. macOS keeps its address for up to 20 minutes.
+- The device sleeps. Phones and tablets often sleep while nobody uses them.
+- The device ignores the requests, for example because of its firewall.
+
+A canceled scan does not change the state of a device that it did not reach.
 
 After the first complete scan of a network, Vicinity treats all its devices as known.
 Each later device gets the label **New** until you mark it as known.
@@ -398,7 +408,8 @@ The history contains at most 1,000 events for each network.
 | **The speed test failed** | Read the reason below the message. Make sure that your Mac reaches the Internet, and try again. |
 | The part **Provider** has no result | Some providers do not answer such requests. The other parts still work. |
 | A scan does not find a device | Wake the device, and scan again. Some devices ignore all requests. A guest network can also hide devices from each other. |
-| A device is in the list, but it is off | macOS keeps its address for up to 20 minutes. Scan again later. |
+| A device is in the list, but it is off | macOS keeps its address for up to 20 minutes. Scan again to see the state **No answer**. |
+| A device has the state **No answer**, but it is on | The device sleeps or ignores the requests. Wake the device, and scan again. |
 | A known device appears as new | It uses a new private address. Turn off the private address for your network in the settings of the device. |
 | The kind of a device is wrong | Select the correct kind in the details. |
 | **The address is not part of your network** | The device belongs to another network. Select a device from the current list. |
