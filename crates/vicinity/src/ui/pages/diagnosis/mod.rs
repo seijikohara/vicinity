@@ -8,12 +8,13 @@ mod speed;
 use std::collections::HashMap;
 
 use gpui_kit::{
-    App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         scroll::ScrollableElement as _,
         v_flex,
@@ -33,7 +34,7 @@ use crate::{
     format,
     model::{Connection, SpeedMeter},
     theme::{HEADLINE, health_color},
-    ui::elements::{Placeholder, banner, caption, reading},
+    ui::elements::{banner, caption, empty, reading},
 };
 
 /// Shows the state of the connection and the causes of problems.
@@ -84,7 +85,7 @@ impl DiagnosisPage {
     }
 
     /// Explains why there are no results yet.
-    fn render_empty(&self, cx: &App) -> Div {
+    fn render_empty(&self, cx: &App) -> AnyElement {
         let model = self.model.read(cx);
         let retry = |label| {
             Button::new("start")
@@ -93,16 +94,19 @@ impl DiagnosisPage {
                 .on_click(dispatch(Refresh))
         };
         if let Some(error) = model.error() {
-            Placeholder::new(IconName::CircleAlert, "The measurements did not start")
-                .explanation(error.to_owned())
-                .action(retry("Try again"))
-                .render(cx)
+            empty(
+                IconName::CircleAlert,
+                "The measurements did not start",
+                Some(error.to_owned().into()),
+            )
+            .content(EmptyContent::new().child(retry("Try again")))
+            .into_any_element()
         } else if model.is_paused() {
-            Placeholder::new(IconName::Pause, "The measurements are paused")
-                .action(retry("Start"))
-                .render(cx)
+            empty(IconName::Pause, "The measurements are paused", None)
+                .content(EmptyContent::new().child(retry("Start")))
+                .into_any_element()
         } else {
-            reading("Measuring your connection…", cx)
+            reading("Measuring your connection…", cx).into_any_element()
         }
     }
 
@@ -262,7 +266,10 @@ mod tests {
     use super::*;
     use crate::{
         demo::{self, DemoEngine, Story},
-        ui::{Page, testing::TestWindow},
+        ui::{
+            Page,
+            testing::{DISCLOSURE, TestWindow},
+        },
     };
 
     fn open(cx: &mut TestAppContext, story: Story) -> TestWindow {
@@ -294,11 +301,19 @@ mod tests {
         });
         test.update(cx, |window, cx| {
             let title = gpui_kit::SharedString::from(title);
-            assert_eq!(window.find(title.clone()).expanded(), Some(true));
-            window.click(title.clone(), cx);
-            assert_eq!(window.find(title).expanded(), Some(false));
-            window.click("servers", cx);
-            assert_eq!(window.find("servers").expanded(), Some(true));
+            let is_open = |window: &mut Window, id: &gpui_kit::SharedString| {
+                window.within(id.clone()).find(DISCLOSURE).expanded()
+            };
+            assert_eq!(is_open(window, &title), Some(true));
+            window.within(title.clone()).click(DISCLOSURE, cx);
+            assert_eq!(is_open(window, &title), Some(false));
+            // The keyboard also opens and closes the part.
+            for (key, expected) in [("enter", true), ("space", false)] {
+                window.press(key, cx);
+                assert_eq!(is_open(window, &title), Some(expected), "{key}");
+            }
+            window.within("servers").click(DISCLOSURE, cx);
+            assert_eq!(is_open(window, &"servers".into()), Some(true));
         });
     }
 

@@ -4,12 +4,15 @@ mod list;
 mod spectrum;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        alert::Alert,
         button::{Button, ButtonVariants as _},
+        description_list::{DescriptionItem, DescriptionList},
+        empty::EmptyContent,
         h_flex,
         input::{InputEvent, InputState},
         scroll::Scrollbar,
@@ -18,7 +21,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    relative,
 };
 use vicinity_core::{
     channel::{Band, Channel},
@@ -40,15 +43,19 @@ use crate::{
     format,
     model::Wifi,
     settings::Settings,
-    theme::{BODY, TITLE, tabular},
+    theme::{BODY, CAPTION, TITLE, tabular},
     ui::{
-        elements::{Placeholder, banner, caption, copy, reading, section},
+        elements::{banner, caption, copy, empty, notice, reading, section},
         sidebar,
     },
 };
 
 /// The number of elements above the first row in the scrolling part.
 const ELEMENTS_ABOVE_ROWS: usize = 3;
+
+/// The number of facts about the connection in a line. The longest fact fits into
+/// a column of the smallest window.
+const FACT_COLUMNS: usize = 4;
 
 /// Shows the connection, the channels, and the networks nearby.
 pub struct WifiPage {
@@ -204,41 +211,49 @@ impl WifiPage {
     }
 
     /// Explains why the page has no networks.
-    fn render_placeholder(&self, cx: &App) -> Option<Div> {
+    fn render_placeholder(&self, cx: &App) -> Option<AnyElement> {
         let model = self.model.read(cx);
         let placeholder = match (model.state(), model.error()) {
-            (Some(WifiState::Missing), _) => {
-                Placeholder::new(IconName::WifiOff, "This Mac has no Wi-Fi")
-                    .explanation("The other pages work with a cable.")
-            }
-            (Some(WifiState::Off), _) => Placeholder::new(IconName::WifiOff, "Wi-Fi is off")
-                .explanation("Turn on Wi-Fi in Control Center to see the networks nearby."),
+            (Some(WifiState::Missing), _) => empty(
+                IconName::WifiOff,
+                "This Mac has no Wi-Fi",
+                Some("The other pages work with a cable.".into()),
+            ),
+            (Some(WifiState::Off), _) => empty(
+                IconName::WifiOff,
+                "Wi-Fi is off",
+                Some("Turn on Wi-Fi in Control Center to see the networks nearby.".into()),
+            ),
             _ if model.has_scanned() => return None,
-            (_, Some(error)) => {
-                Placeholder::new(IconName::CircleAlert, "Vicinity cannot find Wi-Fi networks")
-                    .explanation(format!("{error}."))
-                    .action(
-                        Button::new("scan-again")
-                            .primary()
-                            .label("Scan again")
-                            .on_click(dispatch(Refresh)),
-                    )
-            }
-            _ => return Some(reading("Looking for Wi-Fi networks", cx)),
+            (_, Some(error)) => empty(
+                IconName::CircleAlert,
+                "Vicinity cannot find Wi-Fi networks",
+                Some(format!("{error}.").into()),
+            )
+            .content(
+                EmptyContent::new().child(
+                    Button::new("scan-again")
+                        .primary()
+                        .label("Scan again")
+                        .on_click(dispatch(Refresh)),
+                ),
+            ),
+            _ => return Some(reading("Looking for Wi-Fi networks", cx).into_any_element()),
         };
-        Some(placeholder.render(cx))
+        Some(placeholder.into_any_element())
     }
 
     /// Shows what the user should know before the networks.
-    fn render_banners(&self, cx: &App) -> Vec<Div> {
+    fn render_banners(&self, cx: &App) -> Vec<AnyElement> {
         let model = self.model.read(cx);
         let theme = cx.theme();
-        let row = |text: SharedString| {
+        let row = |text: SharedString, button: Button| {
             h_flex()
                 .flex_1()
                 .min_w_0()
                 .gap_3()
                 .child(div().flex_1().min_w_0().child(text))
+                .child(button.outline().small())
         };
         let mut banners = Vec::new();
         if let Some(explanation) = model.access().explanation() {
@@ -258,24 +273,32 @@ impl WifiPage {
                 }
                 LocationAccess::Allowed | LocationAccess::Restricted => None,
             };
-            let content =
-                row(explanation.into()).children(button.map(|button| button.outline().small()));
-            banners.push(banner(IconName::Lock, theme.primary, content, cx));
+            banners.push(match button {
+                Some(button) => {
+                    let content = row(explanation.into(), button);
+                    banner(IconName::Lock, theme.primary, content, cx).into_any_element()
+                }
+                None => notice(Alert::info("location", explanation), IconName::Lock),
+            });
         }
         if let Some(error) = model.error() {
             let button = Button::new("scan-again")
                 .label("Scan again")
                 .on_click(dispatch(Refresh));
-            let content = row(format!("{error}. The list shows the previous scan.").into())
-                .child(button.outline().small());
-            banners.push(banner(IconName::CircleAlert, theme.red, content, cx));
+            let text = format!("{error}. The list shows the previous scan.");
+            let content = row(text.into(), button);
+            let banner = banner(IconName::CircleAlert, theme.red, content, cx);
+            banners.push(banner.into_any_element());
         }
         let weakness = model
             .current(cx)
             .and_then(|connection| connection.security.weakness());
         if let Some(weakness) = weakness {
-            let content = row(format!("Your network is not safe. {weakness}").into());
-            banners.push(banner(IconName::TriangleAlert, theme.yellow, content, cx));
+            let text = format!("Your network is not safe. {weakness}");
+            banners.push(notice(
+                Alert::warning("weakness", text),
+                IconName::TriangleAlert,
+            ));
         }
         banners
     }
@@ -285,10 +308,8 @@ impl WifiPage {
         let model = self.model.read(cx);
         let strip = h_flex()
             .flex_none()
-            .flex_wrap()
-            .items_end()
-            .gap_x_6()
-            .gap_y_2()
+            .items_start()
+            .gap_6()
             .px_4()
             .py_3()
             .border_b_1()
@@ -309,14 +330,24 @@ impl WifiPage {
                     .truncate()
                     .child(list::name(connection.ssid.as_deref(), model.access())),
             );
-        let facts = connection_facts(connection, model.country());
+        let mut facts = connection_facts(connection, model.country());
+        // Empty items keep the columns of the last line below the others.
+        facts.resize(
+            facts.len().next_multiple_of(FACT_COLUMNS),
+            Default::default(),
+        );
+        let facts = facts.into_iter().map(|(name, value)| {
+            let name = div().text_size(CAPTION).child(name);
+            let value = div().text_size(BODY).font_features(tabular()).child(value);
+            DescriptionItem::new(name.into_any_element()).value(value.into_any_element())
+        });
+        let facts = DescriptionList::vertical()
+            .bordered(false)
+            .columns(FACT_COLUMNS)
+            .children(facts);
         strip
             .child(title)
-            .children(facts.into_iter().map(|(name, value)| {
-                v_flex()
-                    .child(caption(name, cx))
-                    .child(div().text_size(BODY).font_features(tabular()).child(value))
-            }))
+            .child(div().flex_1().min_w_0().child(facts))
     }
 
     fn render_channels(&self, cx: &mut Context<Self>) -> Div {
@@ -368,7 +399,7 @@ impl WifiPage {
             })
     }
 
-    fn render_networks(&self, width: f32, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+    fn render_networks(&self, width: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let count = self.rows.len();
         if count == 0 {
             let text = if self.model.read(cx).networks().is_empty() {
@@ -435,7 +466,7 @@ fn render_advice(analysis: &BandAnalysis, cx: &App) -> Div {
         .items_start()
         .gap_3()
         .p_3()
-        .rounded(px(10.))
+        .rounded(theme.radius_lg)
         .border_1()
         .border_color(theme.border)
         .text_size(BODY)

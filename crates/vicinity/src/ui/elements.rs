@@ -1,14 +1,21 @@
 //! Small elements that several parts of the window share.
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Div, Hsla, InteractiveElement, IntoElement, ParentElement as _,
-    Rems, Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
+    AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, spinner::Spinner, v_flex,
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        accordion::Accordion,
+        alert::Alert,
+        description_list::{DescriptionItem, DescriptionList},
+        empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
+        h_flex,
+        spinner::Spinner,
+        tag::Tag,
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative, rems, transparent_black,
+    px, rems, transparent_black,
 };
 
 use super::notices;
@@ -48,89 +55,34 @@ pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
         .text_color(cx.theme().muted_foreground)
 }
 
-/// Shows a short state, such as "New".
-pub fn badge(text: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
+/// Shows a short state, such as "New", in the color of `tag`.
+pub fn badge(text: impl Into<SharedString>, tag: Tag) -> Tag {
+    tag.outline()
+        .small()
         .flex_none()
         .max_w_64()
-        .truncate()
-        .px_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .bg(color.opacity(0.08))
         .text_size(CAPTION)
-        .text_color(color)
-        .child(text.into())
+        .child(div().truncate().child(text.into()))
 }
 
 /// Shows an explanation in the middle of a page without content.
-pub struct Placeholder {
+pub fn empty(
     icon: IconName,
-    title: SharedString,
+    title: impl Into<SharedString>,
     explanation: Option<SharedString>,
-    actions: Vec<AnyElement>,
-}
-
-impl Placeholder {
-    pub fn new(icon: IconName, title: impl Into<SharedString>) -> Self {
-        Self {
-            icon,
-            title: title.into(),
-            explanation: None,
-            actions: Vec::new(),
-        }
-    }
-
-    /// Explains why the page is empty, or what the user can do.
-    pub fn explanation(mut self, text: impl Into<SharedString>) -> Self {
-        self.explanation = Some(text.into());
-        self
-    }
-
-    /// Adds a button.
-    pub fn action(mut self, button: impl IntoElement) -> Self {
-        self.actions.push(button.into_any_element());
-        self
-    }
-
-    pub fn render(self, cx: &App) -> Div {
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_6()
-            .child(
-                Icon::new(self.icon)
-                    .size_8()
-                    .text_color(cx.theme().muted_foreground.opacity(0.6)),
-            )
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(TITLE)
-                            .font_semibold()
-                            .text_center()
-                            .child(self.title),
-                    )
-                    .children(self.explanation.map(|text| {
-                        div()
-                            .max_w(px(EXPLANATION_WIDTH))
-                            .text_size(BODY)
-                            .line_height(relative(1.5))
-                            .text_center()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(text)
-                    })),
-            )
-            .when(!self.actions.is_empty(), |this| {
-                this.child(h_flex().gap_2().pt_1().children(self.actions))
-            })
-    }
+) -> Empty {
+    let media = EmptyMedia::new()
+        .with_variant(EmptyMediaVariant::Icon)
+        .child(Icon::new(icon));
+    Empty::new().size_full().header(
+        EmptyHeader::new()
+            .max_w(px(EXPLANATION_WIDTH))
+            .media(media)
+            .title(EmptyTitle::new().text_size(TITLE).child(title.into()))
+            .when_some(explanation, |this, text| {
+                this.description(EmptyDescription::new().text_size(BODY).child(text))
+            }),
+    )
 }
 
 /// Shows that a page reads its content.
@@ -147,6 +99,19 @@ pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// Shows an important state above the content of a page.
+pub fn notice(alert: Alert, icon: IconName) -> AnyElement {
+    alert
+        .banner()
+        .small()
+        .icon(icon)
+        .text_size(BODY)
+        .into_any_element()
+}
+
+/// Shows an important state with buttons above the content of a page.
+///
+/// The `Alert` of GPUI Kit accepts only a text and a button that closes it. The
+/// buttons here solve the problem, so the alert cannot replace the element.
 pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) -> Div {
     h_flex()
         .flex_none()
@@ -173,26 +138,46 @@ pub fn section(title: impl Into<SharedString>) -> impl IntoElement {
         .child(title)
 }
 
-/// Shows a value with its name in two columns.
-pub fn fact(name: impl Into<SharedString>, value: impl IntoElement, cx: &App) -> Div {
-    h_flex()
-        .items_start()
-        .gap_3()
-        .text_size(BODY)
-        .child(
-            div()
-                .flex_none()
-                .w(FACT_NAME_WIDTH)
-                .text_color(cx.theme().muted_foreground)
-                .child(name.into()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
+/// Shows values with their names in two columns.
+pub fn facts<N: Into<SharedString>, V: IntoElement>(
+    rows: impl IntoIterator<Item = (N, V)>,
+) -> DescriptionList {
+    DescriptionList::new()
+        .bordered(false)
+        .columns(1)
+        .small()
+        .label_width(FACT_NAME_WIDTH)
+        .children(rows.into_iter().map(|(name, value)| {
+            let name = div().text_size(BODY).child(name.into());
+            let value = div()
+                .text_size(BODY)
                 .font_features(tabular())
-                .child(value.into_any_element()),
-        )
+                .child(value.into_any_element());
+            DescriptionItem::new(name.into_any_element()).value(value.into_any_element())
+        }))
+}
+
+/// Shows a part of a page that the user opens and closes. A screen reader reads
+/// `label` instead of `title`.
+pub fn disclosure(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    title: impl IntoElement,
+    content: impl IntoElement,
+    is_open: bool,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Accordion {
+    Accordion::new(id)
+        .h_auto()
+        .flex_none()
+        .item(|item| {
+            item.text_size(BODY)
+                .accessibility_label(label)
+                .title(title)
+                .open(is_open)
+                .child(content)
+        })
+        .on_toggle_click(move |open, window, cx| on_change(!open.is_empty(), window, cx))
 }
 
 /// Copies a text, and confirms the copy.

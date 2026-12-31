@@ -16,6 +16,9 @@ use crate::{
     theme,
 };
 
+/// The header of a disclosure, inside the scope of its name.
+pub const DISCLOSURE: (&str, usize) = ("trigger", 0);
+
 /// An open window whose content the test can change.
 pub struct TestWindow {
     pub window: AnyWindowHandle,
@@ -50,6 +53,8 @@ impl TestWindow {
             theme::apply(WindowAppearance::Light, cx);
             Settings::temporary(Values::default(), cx);
             actions::init(cx);
+            // A test does not wait for the end of a motion.
+            cx.set_reduce_motion(true);
         });
         let folder = tempfile::tempdir().unwrap();
         let storage = Storage::at(folder.path().join("devices.json"));

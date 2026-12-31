@@ -3,7 +3,7 @@
 use gpui_kit::{
     App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex},
+    component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, tag::Tag, v_flex},
     div,
     prelude::FluentBuilder as _,
     px, rems,
@@ -118,7 +118,6 @@ impl Shell {
 
     /// Shows what the user should notice before the page opens.
     fn render_page_state(&self, page: Page, cx: &App) -> Option<impl IntoElement + use<>> {
-        let theme = cx.theme();
         let state = h_flex().flex_none().gap_1p5();
         match page {
             Page::Diagnosis => {
@@ -138,7 +137,7 @@ impl Shell {
                 Some(
                     state
                         .when(new > 0, |this| {
-                            this.child(badge(format!("{new} new"), theme.primary))
+                            this.child(badge(format!("{new} new"), Tag::primary()))
                         })
                         .child(caption(format::digits(count), cx).font_features(tabular())),
                 )

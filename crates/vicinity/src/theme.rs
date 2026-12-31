@@ -150,6 +150,10 @@ mod tests {
                     theme.green,
                     theme.yellow,
                     theme.magenta,
+                    theme.primary,
+                    theme.info,
+                    theme.warning,
+                    theme.danger,
                 ];
                 for surface in surfaces {
                     for text in texts {

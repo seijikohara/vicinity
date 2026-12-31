@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use gpui_kit::{
     App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
-    component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tooltip::Tooltip},
+    component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tag::Tag, tooltip::Tooltip},
     div,
     prelude::FluentBuilder as _,
     px, relative,
@@ -278,7 +278,7 @@ fn render_cell(
                     .child(name(network.ssid.as_deref(), access)),
             )
             .when(network.is_current, |this| {
-                this.child(badge("Connected", theme.primary))
+                this.child(badge("Connected", Tag::primary()))
             }),
         Column::Bssid => cell
             .text_color(theme.muted_foreground)

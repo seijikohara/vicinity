@@ -42,7 +42,7 @@ pub(super) fn render(page: &DiagnosisPage, cx: &mut Context<DiagnosisPage>) -> D
                 value,
             })
             .collect();
-        render_evidence(&values, cx)
+        render_evidence(&values)
     });
     let result = result.map(|result| render_result(result, cx));
     let error = speed.error().map(|error| render_error(error, cx));

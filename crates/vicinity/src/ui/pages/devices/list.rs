@@ -5,7 +5,7 @@ use std::{cmp::Ordering, net::IpAddr};
 use gpui_kit::{
     App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    component::{ActiveTheme as _, Icon, Sizable as _, h_flex},
+    component::{ActiveTheme as _, Icon, Sizable as _, h_flex, tag::Tag},
     div,
     prelude::FluentBuilder as _,
     px, relative,
@@ -238,9 +238,11 @@ pub(super) fn render_row(
                 .min_w_0()
                 .gap_2()
                 .child(div().min_w_0().truncate().child(entry.name.clone()))
-                .when(entry.is_new, |this| this.child(badge("New", theme.primary)))
+                .when(entry.is_new, |this| {
+                    this.child(badge("New", Tag::primary()))
+                })
                 .when(entry.has_conflict, |this| {
-                    this.child(badge("Shared address", theme.yellow))
+                    this.child(badge("Shared address", Tag::warning()))
                 }),
         )
         .when(columns.has_vendor, |this| {

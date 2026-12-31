@@ -6,13 +6,15 @@ mod list;
 use std::ops::Range;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle,
-    Window,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    UniformListScrollHandle, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
+        alert::Alert,
         button::{Button, ButtonVariants as _},
+        empty::{Empty, EmptyContent},
         h_flex,
         input::{InputEvent, InputState, TextareaState},
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -40,7 +42,7 @@ use crate::{
     model::{DeviceEntry, Devices},
     settings::Settings,
     ui::{
-        elements::{Placeholder, banner, caption, copy},
+        elements::{banner, caption, copy, empty, notice},
         sidebar,
     },
 };
@@ -382,7 +384,7 @@ impl DevicesPage {
     }
 
     /// Shows what the user should know before the list.
-    fn render_banners(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn render_banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let model = self.model.read(cx);
         let theme = cx.theme();
         let mut banners = Vec::new();
@@ -403,14 +405,18 @@ impl DevicesPage {
                 .gap_3()
                 .child(text(format!("{error}.").into()))
                 .child(button.outline().small());
-            banners.push(banner(IconName::CircleAlert, theme.red, content, cx));
+            let banner = banner(IconName::CircleAlert, theme.red, content, cx);
+            banners.push(banner.into_any_element());
         }
         if let Some(warning) = model.warning() {
-            let content = text(warning.to_owned().into());
-            banners.push(banner(IconName::TriangleAlert, theme.yellow, content, cx));
+            banners.push(notice(
+                Alert::warning("scan-warning", warning.to_owned()),
+                IconName::TriangleAlert,
+            ));
         }
         for (index, conflict) in model.conflicts(cx).iter().enumerate() {
-            banners.push(self.render_conflict(index, conflict, cx));
+            let banner = self.render_conflict(index, conflict, cx);
+            banners.push(banner.into_any_element());
         }
         let new = model.new_count();
         if new > 0 && self.filter != Filter::New {
@@ -436,7 +442,8 @@ impl DevicesPage {
                         .label("Mark all as known")
                         .on_click(dispatch(MarkAllKnown)),
                 );
-            banners.push(banner(IconName::Plus, theme.primary, content, cx));
+            let banner = banner(IconName::Plus, theme.primary, content, cx);
+            banners.push(banner.into_any_element());
         }
         banners
     }
@@ -473,37 +480,51 @@ impl DevicesPage {
     }
 
     /// Explains why the list has no rows.
-    fn render_placeholder(&self, cx: &App) -> Option<Div> {
+    fn render_placeholder(&self, cx: &App) -> Option<Empty> {
         let model = self.model.read(cx);
         if !self.rows.is_empty() {
             return None;
         }
         let has_devices = model.record().is_some() || model.found_count() > 0;
-        let placeholder = if model.interface().is_none() {
-            Placeholder::new(IconName::WifiOff, "This Mac is not connected to a network")
-                .explanation("Connect to a Wi-Fi network or plug in a cable to find its devices.")
+        Some(if model.interface().is_none() {
+            empty(
+                IconName::WifiOff,
+                "This Mac is not connected to a network",
+                Some("Connect to a Wi-Fi network or plug in a cable to find its devices.".into()),
+            )
         } else if model.scan().is_some() && !has_devices {
-            Placeholder::new(IconName::Radar, "Looking for devices")
-                .explanation("The first devices appear after a few seconds.")
+            empty(
+                IconName::Radar,
+                "Looking for devices",
+                Some("The first devices appear after a few seconds.".into()),
+            )
         } else if has_devices {
-            Placeholder::new(IconName::Search, "No device matches")
-                .explanation("Change the filter or the text in the search field.")
+            empty(
+                IconName::Search,
+                "No device matches",
+                Some("Change the filter or the text in the search field.".into()),
+            )
         } else {
             let count = model.range().map_or(0, |range| range.count() as usize);
-            Placeholder::new(IconName::Radar, "Find the devices on your network")
-                .explanation(format!(
-                    "A scan sends short messages to {} and to all devices of your own network, \
-                     and to no other network.",
-                    format::count(count, "address")
-                ))
-                .action(
+            let explanation = format!(
+                "A scan sends short messages to {} and to all devices of your own network, and to \
+                 no other network.",
+                format::count(count, "address")
+            );
+            empty(
+                IconName::Radar,
+                "Find the devices on your network",
+                Some(explanation.into()),
+            )
+            .content(
+                EmptyContent::new().child(
                     Button::new("first-scan")
                         .primary()
                         .label("Scan")
                         .on_click(dispatch(Refresh)),
-                )
-        };
-        Some(placeholder.render(cx))
+                ),
+            )
+        })
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -40,7 +40,10 @@ use vicinity::{
     theme,
     ui::{Page, Shell},
 };
-use vicinity_core::ports::PortScope;
+use vicinity_core::{
+    ports::PortScope,
+    wifi::{Security, WifiConnection},
+};
 use vicinity_macos::{location::LocationAccess, wifi::WifiState};
 
 use crate::demo::{DemoEngine, Story};
@@ -288,6 +291,17 @@ const OTHER: &[Scene] = &[
         stage.press("down")?;
         stage.point_at(700., 300.)
     }),
+    Scene::new("other-wifi-restricted", Story::Office, |stage| {
+        stage.show(Page::Wifi)
+    })
+    .prepare(|engine| {
+        engine.access = LocationAccess::Restricted;
+        engine.radio.state = WifiState::Connected(WifiConnection {
+            security: Security::Open,
+            ..demo::wifi()
+        });
+    })
+    .small(),
     Scene::new("other-wifi-off", Story::Office, |stage| {
         stage.show(Page::Wifi)
     })
@@ -328,6 +342,11 @@ const OTHER: &[Scene] = &[
     Scene::new("other-speed", Story::Good, |_| Ok(())).tall(),
     Scene::new("other-speed-result", Story::Good, |stage| {
         stage.test_speed()
+    })
+    .tall(),
+    Scene::new("other-servers", Story::Good, |stage| {
+        stage.test_speed()?;
+        stage.click(700., 928.)
     })
     .tall(),
     Scene::new("other-speed-running", Story::WeakSignal, |stage| {
