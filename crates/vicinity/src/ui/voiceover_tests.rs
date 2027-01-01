@@ -17,6 +17,7 @@ fn voiceover_reads_the_diagnosis(cx: &mut TestAppContext) {
     let test = TestWindow::open(cx, Page::Diagnosis, DemoEngine::default());
     test.expect_spoken(cx, &["Measuring your connection…"]);
     test.measure(cx, Story::ProviderLoss);
+    test.expect_spoken(cx, &["Measured servers, 4, Collapsed"]);
     test.update(cx, |window, cx| {
         window.within("servers").click(DISCLOSURE, cx);
     });
@@ -40,7 +41,7 @@ fn voiceover_reads_the_diagnosis(cx: &mut TestAppContext) {
             "Provider: lost",
             "13 of 60 (22 %)",
             // The table with the servers
-            "Measured servers, 4",
+            "Measured servers, 4, Expanded",
             "Jitter",
             "Name server",
         ],
@@ -104,7 +105,7 @@ fn voiceover_reads_the_networks_and_the_interfaces(cx: &mut TestAppContext) {
         cx,
         &[
             "In use",
-            "Wi-Fi (en0), Main connection, Connected",
+            "Wi-Fi (en0), Main connection, Connected, Expanded",
             "Name server",
             "Link-local",
         ],
@@ -116,7 +117,7 @@ fn voiceover_reads_the_dialogs_and_the_messages(cx: &mut TestAppContext) {
     let test = TestWindow::open(cx, Page::Interfaces, DemoEngine::default());
     test.update(cx, |window, cx| window.press("cmd-k", cx));
     // The first row also names the group.
-    test.expect_spoken(cx, &["Pages, Show diagnosis, ⌘1", "Show devices, ⌘2"]);
+    test.expect_spoken(cx, &["Show diagnosis, ⌘1, Pages", "Show devices, ⌘2"]);
     test.update(cx, |window, cx| window.press("escape", cx));
     test.update(cx, |window, cx| window.press("cmd-,", cx));
     test.expect_spoken(

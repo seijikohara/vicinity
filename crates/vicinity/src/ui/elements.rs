@@ -232,8 +232,8 @@ pub fn facts<N: Into<SharedString>, V: IntoElement>(
     div().id(id).child(list)
 }
 
-/// Shows a part of a page that the user opens and closes. VoiceOver reads `label`
-/// instead of `title`, so `label` contains all texts of `title`.
+/// Shows a part of a page that the user opens and closes. VoiceOver reads `label` and the
+/// state instead of `title`, so `label` contains all texts of `title`.
 pub fn disclosure(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -242,6 +242,9 @@ pub fn disclosure(
     is_open: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> Accordion {
+    // macOS does not get the state of an accordion, and its item has no description.
+    let state = if is_open { "Expanded" } else { "Collapsed" };
+    let label = format!("{}, {state}", label.into());
     Accordion::new(id)
         .h_auto()
         .flex_none()
