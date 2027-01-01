@@ -34,7 +34,7 @@ use crate::{
     format,
     model::{Connection, SpeedMeter},
     theme::{HEADLINE, health_color},
-    ui::elements::{banner, caption, empty, reading},
+    ui::elements::{banner, banner_text, caption, empty, reading},
 };
 
 /// Shows the state of the connection and the causes of problems.
@@ -148,6 +148,7 @@ impl DiagnosisPage {
                             .id("headline")
                             .test_support()
                             .role(Role::Heading)
+                            .aria_label(diagnosis.headline.clone())
                             .text_size(HEADLINE)
                             .line_height(relative(1.3))
                             .font_semibold()
@@ -209,7 +210,7 @@ fn render_permission(snapshot: &Snapshot, cx: &App) -> Option<Div> {
         .flex_1()
         .min_w_0()
         .gap_3()
-        .child(div().flex_1().min_w_0().child(explanation))
+        .child(banner_text(explanation))
         .child(
             Button::new("local-network-settings")
                 .outline()

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     base::actions::Cancel,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
@@ -25,7 +25,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use vicinity_core::{
     channel::{Band, Channel},
@@ -46,7 +46,9 @@ use crate::{
     settings::Settings,
     theme::{BODY, CAPTION, TITLE, tabular},
     ui::{
-        elements::{banner, caption, copy, empty, notice, reading, section},
+        elements::{
+            banner, banner_text, caption, copy, empty, notice, optional_text, reading, section,
+        },
         sidebar, table,
     },
 };
@@ -313,12 +315,12 @@ impl WifiPage {
     fn render_banners(&self, cx: &App) -> Vec<AnyElement> {
         let model = self.model.read(cx);
         let theme = cx.theme();
-        let row = |text: SharedString, button: Button| {
+        let row = |text: Div, button: Button| {
             h_flex()
                 .flex_1()
                 .min_w_0()
                 .gap_3()
-                .child(div().flex_1().min_w_0().child(text))
+                .child(text)
                 .child(button.outline().small())
         };
         let mut banners = Vec::new();
@@ -341,7 +343,7 @@ impl WifiPage {
             };
             banners.push(match button {
                 Some(button) => {
-                    let content = row(explanation.into(), button);
+                    let content = row(banner_text(explanation), button);
                     banner(IconName::Lock, theme.primary, content, cx).into_any_element()
                 }
                 None => notice(Alert::info("location", explanation), IconName::Lock),
@@ -352,7 +354,7 @@ impl WifiPage {
                 .label("Scan again")
                 .on_click(dispatch(Refresh));
             let text = format!("{error}. The list shows the previous scan.");
-            let content = row(text.into(), button);
+            let content = row(banner_text(text), button);
             let banner = banner(IconName::CircleAlert, theme.red, content, cx);
             banners.push(banner.into_any_element());
         }
@@ -384,7 +386,7 @@ impl WifiPage {
             return strip
                 .text_size(BODY)
                 .text_color(cx.theme().muted_foreground)
-                .child("This Mac is not connected to a Wi-Fi network.");
+                .child(text!("This Mac is not connected to a Wi-Fi network."));
         };
         let title = v_flex()
             .max_w_64()
@@ -394,7 +396,10 @@ impl WifiPage {
                     .text_size(TITLE)
                     .font_semibold()
                     .truncate()
-                    .child(list::name(connection.ssid.as_deref(), model.access())),
+                    .child(text!(list::name(
+                        connection.ssid.as_deref(),
+                        model.access()
+                    ))),
             );
         let mut facts = connection_facts(connection, model.country());
         // Empty items keep the columns of the last line below the others.
@@ -402,7 +407,9 @@ impl WifiPage {
             facts.len().next_multiple_of(FACT_COLUMNS),
             Default::default(),
         );
-        let facts = facts.into_iter().map(|(name, value)| {
+        let facts = facts.into_iter().enumerate().map(|(index, (name, value))| {
+            let name = optional_text(("fact-name", index), name);
+            let value = optional_text(("fact", index), value);
             let name = div().text_size(CAPTION).child(name);
             let value = div().text_size(BODY).font_features(tabular()).child(value);
             DescriptionItem::new(name.into_any_element()).value(value.into_any_element())

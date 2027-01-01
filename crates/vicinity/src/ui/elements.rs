@@ -1,11 +1,13 @@
 //! Small elements that several parts of the window share.
 
+use std::panic::Location;
+
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    ParentElement as _, Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Text, Window,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Icon, IconName as KitIcon, Sizable as _, StyledExt as _,
         accordion::Accordion,
         alert::Alert,
         description_list::{DescriptionItem, DescriptionList},
@@ -17,7 +19,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, rems,
+    px, rems, text,
 };
 
 use super::notices;
@@ -31,15 +33,48 @@ const EXPLANATION_WIDTH: f32 = 440.;
 /// The width of the names in a list of facts.
 const FACT_NAME_WIDTH: Rems = rems(6.);
 
-/// Shows secondary information.
+/// Creates a text that VoiceOver reads. GPUI creates no accessibility node for a
+/// plain string.
+///
+/// The place of the call identifies the text. A call that runs several times needs
+/// a parent with a different ID each time.
+#[track_caller]
+pub fn readable(text: impl Into<SharedString>) -> Text {
+    Text::new(ElementId::CodeLocation(*Location::caller()), text.into())
+}
+
+/// Creates a text that VoiceOver reads, unless the text is empty.
+pub fn optional_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Text {
+    let text = text.into();
+    if text.is_empty() {
+        Text::new_inaccessible(text)
+    } else {
+        Text::new(id.into(), text)
+    }
+}
+
+/// Shows secondary information. The place of the call identifies the text, as in
+/// [`readable`].
 ///
 /// The `Label` of GPUI Kit needs a name of its own for each use in a loop. It
 /// accepts no other elements next to its text.
+#[track_caller]
 pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    caption_style(cx).child(readable(text))
+}
+
+/// Shows a [`caption`] inside an element with a name, such as a button or a row.
+///
+/// VoiceOver reads only the name and the description of such an element. The caller
+/// adds the text to one of them.
+pub fn button_caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    caption_style(cx).child(text.into())
+}
+
+fn caption_style(cx: &App) -> Div {
     div()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .child(text.into())
 }
 
 /// Shows an icon in the color of secondary information.
@@ -50,6 +85,9 @@ pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
 }
 
 /// Shows a short state, such as "New", in the color of `tag`.
+///
+/// All badges are inside an element with a name. The caller adds the text to the
+/// name for VoiceOver.
 pub fn badge(text: impl Into<SharedString>, tag: Tag) -> Tag {
     tag.outline()
         .small()
@@ -72,9 +110,9 @@ pub fn empty(
         EmptyHeader::new()
             .max_w(px(EXPLANATION_WIDTH))
             .media(media)
-            .title(EmptyTitle::new().text_size(TITLE).child(title.into()))
+            .title(EmptyTitle::new().text_size(TITLE).child(text!(title)))
             .when_some(explanation, |this, text| {
-                this.description(EmptyDescription::new().text_size(BODY).child(text))
+                this.description(EmptyDescription::new().text_size(BODY).child(text!(text)))
             }),
     )
 }
@@ -84,7 +122,7 @@ pub fn reading(text: impl Into<SharedString>) -> Empty {
     Empty::new().size_full().header(
         EmptyHeader::new()
             .media(EmptyMedia::new().child(Spinner::new()))
-            .description(EmptyDescription::new().text_size(BODY).child(text.into())),
+            .description(EmptyDescription::new().text_size(BODY).child(text!(text))),
     )
 }
 
@@ -99,11 +137,24 @@ pub fn failure(id: &'static str, reason: &str) -> impl IntoElement + use<> {
 
 /// Shows an input with the reason why its text is not valid. `problem` has no
 /// full stop.
+///
+/// VoiceOver does not read the `error` of the field. The description shows the same
+/// icon and the same text.
 pub fn field(problem: Option<&str>) -> Field {
     Field::new()
         .label_indent(false)
         .flex_none()
-        .when_some(problem, |this, problem| this.error(format!("{problem}.")))
+        .when_some(problem, |this, problem| {
+            let problem = SharedString::from(format!("{problem}."));
+            this.description_fn(move |_, cx| {
+                h_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .text_color(cx.theme().danger)
+                    .child(Icon::new(KitIcon::CircleX).xsmall())
+                    .child(div().min_w_0().child(text!(problem.clone())))
+            })
+        })
 }
 
 /// Shows an important state above the content of a page.
@@ -135,6 +186,13 @@ pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) 
         .child(content)
 }
 
+/// Shows the text of a [`banner`]. The place of the call identifies the text, as in
+/// [`readable`].
+#[track_caller]
+pub fn banner_text(text: impl Into<SharedString>) -> Div {
+    div().flex_1().min_w_0().child(readable(text))
+}
+
 /// Shows the name of a part of a page.
 ///
 /// GPUI Kit has no component for a heading.
@@ -143,32 +201,39 @@ pub fn section(title: impl Into<SharedString>) -> impl IntoElement {
     div()
         .id(title.clone())
         .role(Role::Heading)
+        .aria_label(title.clone())
         .text_size(BODY)
         .font_semibold()
         .child(title)
 }
 
-/// Shows values with their names in two columns.
+/// Shows values with their names in two columns. The place of the call identifies
+/// the texts, as in [`readable`]. Each value has a parent with an ID of its own.
+#[track_caller]
 pub fn facts<N: Into<SharedString>, V: IntoElement>(
     rows: impl IntoIterator<Item = (N, V)>,
-) -> DescriptionList {
-    DescriptionList::new()
+) -> Stateful<Div> {
+    let id = ElementId::CodeLocation(*Location::caller());
+    let list = DescriptionList::new()
         .bordered(false)
         .columns(1)
         .small()
         .label_width(FACT_NAME_WIDTH)
-        .children(rows.into_iter().map(|(name, value)| {
-            let name = div().text_size(BODY).child(name.into());
+        .children(rows.into_iter().enumerate().map(|(index, (name, value))| {
+            let name = optional_text(("name", index), name);
+            let name = div().text_size(BODY).child(name);
             let value = div()
+                .id(("value", index))
                 .text_size(BODY)
                 .font_features(tabular())
                 .child(value.into_any_element());
             DescriptionItem::new(name.into_any_element()).value(value.into_any_element())
-        }))
+        }));
+    div().id(id).child(list)
 }
 
-/// Shows a part of a page that the user opens and closes. A screen reader reads
-/// `label` instead of `title`.
+/// Shows a part of a page that the user opens and closes. VoiceOver reads `label`
+/// instead of `title`, so `label` contains all texts of `title`.
 pub fn disclosure(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

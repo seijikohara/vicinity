@@ -116,7 +116,8 @@ pub fn table<D: TableDelegate>(
         .header_row_height(HEADER_HEIGHT)
 }
 
-/// Shows text that ends with an ellipsis if the column is narrow.
+/// Shows text that ends with an ellipsis if the column is narrow. VoiceOver reads
+/// the `cell_label` of the table instead.
 pub fn text(text: impl Into<SharedString>) -> Div {
     h_flex()
         .size_full()

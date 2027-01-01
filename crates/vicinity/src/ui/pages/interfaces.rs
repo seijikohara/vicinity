@@ -4,13 +4,12 @@ use std::collections::HashMap;
 
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Rems, Render, ScrollHandle, SharedString,
+    IntoElement, ParentElement as _, Rems, Render, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     component::{
         ActiveTheme as _, Icon, Sizable as _,
         alert::Alert,
         button::{Button, ButtonVariants as _},
-        description_list::DescriptionList,
         empty::EmptyContent,
         h_flex,
         scroll::Scrollbar,
@@ -40,6 +39,9 @@ use crate::{
 /// The narrowest column that shows a complete IPv6 address with its kind. The
 /// width follows the size of the text, and is 432 pixels with the default size.
 const COLUMN_WIDTH: Rems = rems(27.);
+/// The badge of the interface that carries the traffic to the Internet.
+const MAIN_CONNECTION: &str = "Main connection";
+const COPY_DETAILS: &str = "Copy details";
 
 /// Shows the state and the values of each interface.
 pub struct InterfacesPage {
@@ -131,7 +133,7 @@ impl InterfacesPage {
         title: &'static str,
         group: &[&InterfaceDetails],
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<Stateful<Div>> {
         if group.is_empty() {
             return None;
         }
@@ -141,6 +143,7 @@ impl InterfacesPage {
             .collect();
         Some(
             v_flex()
+                .id(title)
                 .gap_2()
                 .child(
                     h_flex()
@@ -170,18 +173,23 @@ impl InterfacesPage {
         } else {
             theme.muted_foreground
         };
-        let label = if problems.is_empty() {
-            format!("{title}, {state}")
-        } else {
-            format!("{title}, {state}, with a problem")
-        };
+        let label: Vec<_> = [
+            Some(&*title),
+            is_default.then_some(MAIN_CONNECTION),
+            Some(state),
+            (!problems.is_empty()).then_some("with a problem"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let label = label.join(", ");
         let header = h_flex()
             .w_full()
             .gap_2()
             .child(quiet_icon(kind_icon(details.interface.kind), cx))
             .child(div().min_w_0().truncate().child(title))
             .when(is_default, |this| {
-                this.child(badge("Main connection", Tag::primary()))
+                this.child(badge(MAIN_CONNECTION, Tag::primary()))
             })
             .when(!problems.is_empty(), |this| {
                 this.child(
@@ -236,6 +244,7 @@ impl InterfacesPage {
             .map(|(group, facts)| {
                 let id = format!("{name}-{group}");
                 v_flex()
+                    .id(group)
                     .flex_1()
                     .min_w(COLUMN_WIDTH)
                     .child(render_facts(&id, facts, cx))
@@ -244,8 +253,8 @@ impl InterfacesPage {
             .outline()
             .small()
             .icon(IconName::Copy)
-            .label("Copy details")
-            .accessibility_label(format!("Copy the details of {}", details.title()))
+            .label(COPY_DETAILS)
+            .accessibility_label(format!("{COPY_DETAILS}: {}", details.title()))
             .on_click({
                 let name = name.clone();
                 cx.listener(move |this, _, window, cx| this.copy_details(&name, window, cx))
@@ -280,7 +289,7 @@ impl InterfacesPage {
 }
 
 /// Shows the values of a group. A click on a value copies the value.
-fn render_facts(group: &str, values: &[Fact], cx: &App) -> DescriptionList {
+fn render_facts(group: &str, values: &[Fact], cx: &App) -> Stateful<Div> {
     let mut previous = "";
     let mut rows = Vec::with_capacity(values.len());
     for (index, item) in values.iter().enumerate() {

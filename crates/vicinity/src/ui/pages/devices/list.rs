@@ -1,6 +1,6 @@
 //! The rows of the devices, their order, and the filters.
 
-use std::{cmp::Ordering, net::IpAddr, rc::Rc};
+use std::{cmp::Ordering, iter, net::IpAddr, rc::Rc};
 
 use gpui_kit::{
     App, AppContext as _, Context, Div, Edges, Entity, Hsla, InteractiveElement as _, IntoElement,
@@ -225,6 +225,13 @@ fn dot(presence: Presence, color: Hsla) -> impl IntoElement {
         .when(presence == Presence::Here, |this| this.bg(color))
 }
 
+/// Returns the texts after the name, with their colors.
+fn badges(entry: &DeviceEntry) -> impl Iterator<Item = (&'static str, Tag)> {
+    let new = entry.is_new.then(|| ("New", Tag::primary()));
+    let shared = (entry.has_conflict).then(|| ("Shared address", Tag::warning()));
+    new.into_iter().chain(shared)
+}
+
 fn address_text(address: Option<IpAddr>) -> SharedString {
     address.map_or("–".into(), |address| address.to_string().into())
 }
@@ -276,12 +283,17 @@ impl DeviceTable {
             .gap_3()
             .child(quiet_icon(kind_icon(entry.kind), cx).flex_none())
             .child(div().min_w_0().truncate().child(entry.name.clone()))
-            .when(entry.is_new, |this| {
-                this.child(badge("New", Tag::primary()))
-            })
-            .when(entry.has_conflict, |this| {
-                this.child(badge("Shared address", Tag::warning()))
-            })
+            .children(badges(entry).map(|(text, tag)| badge(text, tag)))
+    }
+
+    /// Returns the text of a cell without the badges.
+    fn text(&self, entry: &DeviceEntry, column: Column) -> SharedString {
+        match column {
+            Column::Name => entry.name.clone().into(),
+            Column::Vendor => entry.vendor.clone().unwrap_or_default().into(),
+            Column::Address => address_text(entry.address),
+            Column::State => state(entry, self.now).into(),
+        }
     }
 
     fn render_state(&self, entry: &DeviceEntry, cx: &App) -> Div {
@@ -297,7 +309,12 @@ impl DeviceTable {
             .gap_2()
             .when(!is_here, |this| this.text_color(color))
             .child(dot(entry.presence, color))
-            .child(div().min_w_0().truncate().child(state(entry, self.now)))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.text(entry, Column::State)),
+            )
     }
 }
 
@@ -334,10 +351,32 @@ impl TableDelegate for DeviceTable {
         Some(key.into())
     }
 
+    fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
+        let (entry, column) = (self.rows.get(row)?, self.columns[column]);
+        let text = self.text(entry, column);
+        if column != Column::Name {
+            return Some(text).filter(|text| !text.is_empty());
+        }
+        let badges = badges(entry).map(|(badge, _)| badge);
+        let texts: Vec<_> = iter::once(&*text).chain(badges).collect();
+        Some(texts.join(", ").into())
+    }
+
+    /// Returns the kind, which the row shows as an icon, and the visible values.
     fn row_label(&self, index: usize, _: &App) -> Option<SharedString> {
         let entry = self.rows.get(index)?;
-        let state = state(entry, self.now);
-        Some(format!("{}, {}, {state}", entry.name, entry.kind.name()).into())
+        let badges = badges(entry).map(|(badge, _)| badge.into());
+        let values = self.columns.iter();
+        let values = values
+            .filter(|column| **column != Column::Name)
+            .map(|column| self.text(entry, *column))
+            .filter(|text| text.contains(char::is_alphanumeric));
+        let texts: Vec<_> = [entry.name.clone().into(), entry.kind.name().into()]
+            .into_iter()
+            .chain(badges)
+            .chain(values)
+            .collect();
+        Some(texts.join(", ").into())
     }
 
     fn render_tr(
@@ -357,11 +396,12 @@ impl TableDelegate for DeviceTable {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let entry = &self.rows[row];
-        match self.columns[column] {
+        let column = self.columns[column];
+        let text = || table::text(self.text(entry, column));
+        match column {
             Column::Name => Self::render_name(entry, cx),
-            Column::Vendor => table::text(entry.vendor.clone().unwrap_or_default())
-                .text_color(cx.theme().muted_foreground),
-            Column::Address => table::text(address_text(entry.address)).font_features(tabular()),
+            Column::Vendor => text().text_color(cx.theme().muted_foreground),
+            Column::Address => text().font_features(tabular()),
             Column::State => self.render_state(entry, cx),
         }
     }

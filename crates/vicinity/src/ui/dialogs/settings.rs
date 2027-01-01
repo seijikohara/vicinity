@@ -3,22 +3,28 @@
 use std::net::IpAddr;
 
 use gpui_kit::{
-    App, AppContext as _, Axis, Context, Entity, Focusable as _, InteractiveElement as _,
+    App, AppContext as _, Axis, Context, Div, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Rems, Render, SharedString, Styled as _, Subscription,
     TestSupportExt as _, Window,
     component::{
-        Disableable as _, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
         button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::{DialogEntrance, DialogFooter},
         form::Field,
         h_flex,
         input::{Input, InputEvent, InputState},
+        label::Label,
         radio::{Radio, RadioGroup},
-        setting::{self, SettingField, SettingGroup, SettingItem, SettingPage, SettingsState},
+        setting::{
+            self, RenderOptions, SettingField, SettingGroup, SettingItem, SettingPage,
+            SettingsState,
+        },
+        switch::Switch,
+        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px, rems,
+    px, rems, text,
 };
 
 use crate::{
@@ -38,6 +44,8 @@ const PAGES_WIDTH: Rems = rems(12.5);
 /// The space around the dialog, and around its content, in a small window.
 const MARGIN: f32 = 32.;
 const FRAME_HEIGHT: f32 = 160.;
+/// The space between the texts and the control of a setting, as in GPUI Kit.
+const CONTROL_GAP: Rems = rems(0.75);
 /// The row with the servers. The dialog shows the row if the text is not valid.
 const TARGETS_ROW: &str = "targets-row";
 
@@ -190,7 +198,7 @@ impl SettingsView {
 
     fn general(&self) -> SettingPage {
         let devices = self.devices.clone();
-        let records = SettingField::render(move |_, _, cx| {
+        let records = move |_: &RenderOptions, cx: &App| {
             let devices = devices.clone();
             // A button on its own fills the width of a small window.
             h_flex().child(
@@ -201,40 +209,70 @@ impl SettingsView {
                     .disabled(!devices.read(cx).has_records())
                     .on_click(move |_, window, cx| confirm_clear(&devices, window, cx)),
             )
-        });
+        };
         SettingPage::new("General")
             .icon(IconName::Settings)
             .group(
                 SettingGroup::new().title("Appearance").item(
-                    SettingItem::new("Text size", text_size())
-                        .description("The size applies to the entire window."),
+                    setting(
+                        "Text size",
+                        "The size applies to the entire window.",
+                        |_, cx| text_size(cx),
+                    )
+                    .on_reset(
+                        |cx| Settings::get(cx).text_size != Values::default().text_size,
+                        |_, cx| Settings::update(cx, Values::reset_text_size),
+                    ),
                 ),
             )
-            .group(SettingGroup::new().title("Records").item(
-                SettingItem::new("Records of devices", records).description(
-                    "Vicinity keeps the names, the notes, and the history of your devices \
-                         only on this Mac.",
-                ),
-            ))
+            .group(SettingGroup::new().title("Records").item(setting(
+                "Records of devices",
+                "Vicinity keeps the names, the notes, and the history of your devices only on \
+                 this Mac.",
+                records,
+            )))
     }
 
     fn measurement(cx: &Context<Self>) -> SettingPage {
         let view = cx.entity();
         let (state, reset) = (view.clone(), view.clone());
-        let targets = SettingField::render(move |_, _, cx| {
-            view.update(cx, |view, cx| view.render_targets(cx))
+        let explanation = "Vicinity measures the time to these servers. Separate the addresses \
+                           with commas.";
+        // The description of a setting has no node, so the field contains the text. The
+        // negative margin moves the text to the place of a description. VoiceOver reads
+        // the title of a `SettingItem::new` if the dialog shows the row.
+        let targets = SettingField::<SharedString>::render(move |_, _, cx| {
+            v_flex()
+                .mt(-CONTROL_GAP)
+                .gap(CONTROL_GAP)
+                .child(explain(explanation, cx))
+                .child(view.update(cx, |view, cx| view.render_targets(cx)))
         })
         .on_reset(
             move |cx| state.read(cx).has_own_targets(cx),
             move |window, cx| reset.update(cx, |view, cx| view.reset_targets(window, cx)),
         );
         let portal = switch(
+            "Look for a sign-in page",
+            "Vicinity connects to captive.apple.com, as macOS does. A hotel or a cafe answers \
+             with its own page.",
             |values| values.checks_portal,
             |values, is_on| values.checks_portal = is_on,
         );
         let automatic = switch(
+            "Scan known networks automatically",
+            "The page with the devices starts a scan if you scanned the network before.",
             |values| values.scans_automatically,
             |values, is_on| values.scans_automatically = is_on,
+        );
+        let pace = setting(
+            "Speed of a scan",
+            "A gentle scan takes longer. Use it if a scan disturbs your network.",
+            |_, cx| pace(cx),
+        )
+        .on_reset(
+            |cx| Settings::get(cx).pace != Pace::default(),
+            |_, cx| Settings::update(cx, |values| values.pace = Pace::default()),
         );
         SettingPage::new("Measurement")
             .icon(IconName::Activity)
@@ -245,102 +283,132 @@ impl SettingsView {
                         SettingItem::new("Servers on the Internet", targets)
                             .id(TARGETS_ROW)
                             .layout(Axis::Vertical)
-                            .description(
-                                "Vicinity measures the time to these servers. Separate the \
-                                 addresses with commas.",
-                            ),
+                            .keywords([explanation]),
                     )
-                    .item(
-                        SettingItem::new("Look for a sign-in page", portal)
-                            .id("checks-portal")
-                            .description(
-                                "Vicinity connects to captive.apple.com, as macOS does. A hotel \
-                                 or a cafe answers with its own page.",
-                            ),
-                    ),
+                    .item(portal.id("checks-portal")),
             )
             .group(
                 SettingGroup::new()
                     .title("Scan")
-                    .item(SettingItem::new("Speed of a scan", pace()).description(
-                        "A gentle scan takes longer. Use it if a scan disturbs your network.",
-                    ))
-                    .item(
-                        SettingItem::new("Scan known networks automatically", automatic)
-                            .id("scans-automatically")
-                            .description(
-                                "The page with the devices starts a scan if you scanned the \
-                                 network before.",
-                            ),
-                    ),
+                    .item(pace)
+                    .item(automatic.id("scans-automatically")),
             )
     }
 }
 
-/// A setting that is on or off.
-fn switch(read: fn(&Values) -> bool, change: fn(&mut Values, bool)) -> SettingField<bool> {
-    SettingField::switch(
-        move |cx| read(Settings::get(cx)),
-        move |is_on, cx| Settings::update(cx, |values| change(values, is_on)),
-    )
-    .default_value(read(&Values::default()))
+/// Shows the explanation of a setting, in the style of a description in GPUI Kit.
+fn explain(explanation: &'static str, cx: &App) -> Div {
+    div()
+        .w_full()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(text!(explanation))
 }
 
-fn pace() -> SettingField<SharedString> {
-    const PACES: [(Pace, &str); 2] = [(Pace::Normal, "Normal"), (Pace::Gentle, "Gentle")];
-    SettingField::render(|_, _, cx| {
-        let selected = Settings::get(cx).pace;
-        RadioGroup::horizontal("pace")
-            .selected_index(PACES.iter().position(|(pace, _)| *pace == selected))
-            .children(PACES.map(|(_, label)| Radio::new(label).label(label)))
-            .on_change(|index, _, cx| {
-                let pace = PACES[*index].0;
-                Settings::update(cx, |values| values.pace = pace);
+/// Returns a setting with a control on the right, or below the texts in a narrow
+/// dialog.
+///
+/// VoiceOver does not read the description of [`SettingItem::new`]. The function
+/// shows the same layout with a node for each text.
+fn setting<E: IntoElement>(
+    title: &'static str,
+    explanation: &'static str,
+    control: impl Fn(&RenderOptions, &App) -> E + 'static,
+) -> SettingItem {
+    SettingItem::render(move |options, _, cx| {
+        let is_narrow = options.layout() == Axis::Vertical;
+        let texts = v_flex()
+            .map(|this| {
+                if is_narrow {
+                    this.w_full()
+                } else {
+                    this.flex_1().max_w_3_5()
+                }
             })
+            .child(Label::new(title).text_sm())
+            .child(explain(explanation, cx));
+        div()
+            .w_full()
+            .map(|this| {
+                if is_narrow {
+                    this.v_flex()
+                } else {
+                    this.h_flex().justify_between()
+                }
+            })
+            .gap(CONTROL_GAP)
+            .child(texts)
+            .child(div().id("field").child(control(options, cx)))
+    })
+    // The search of the settings compares the words.
+    .keywords([title, explanation])
+}
+
+/// Returns a setting that is on or off.
+fn switch(
+    title: &'static str,
+    explanation: &'static str,
+    read: fn(&Values) -> bool,
+    change: fn(&mut Values, bool),
+) -> SettingItem {
+    setting(title, explanation, move |options, cx| {
+        Switch::new("check")
+            .accessibility_label(title)
+            .checked(read(Settings::get(cx)))
+            .with_size(options.size())
+            .on_click(move |is_on, _, cx| Settings::update(cx, |values| change(values, *is_on)))
     })
     .on_reset(
-        |cx| Settings::get(cx).pace != Pace::default(),
-        |_, cx| Settings::update(cx, |values| values.pace = Pace::default()),
+        move |cx| read(Settings::get(cx)) != read(&Values::default()),
+        move |_, cx| {
+            Settings::update(cx, |values| change(values, read(&Values::default())));
+        },
     )
 }
 
-fn text_size() -> SettingField<SharedString> {
-    SettingField::render(|_, _, cx| {
-        h_flex()
-            .gap_1()
-            .child(
-                Button::new("smaller-text")
-                    .outline()
-                    .small()
-                    .icon(IconName::Minus)
-                    .accessibility_label("Smaller text")
-                    .on_click(|_, _, cx| {
-                        Settings::update(cx, |values| values.change_text_size(false));
-                    }),
-            )
-            .child(
-                div()
-                    .w_8()
-                    .text_center()
-                    .text_size(BODY)
-                    .font_features(tabular())
-                    .child(Settings::get(cx).text_size.to_string()),
-            )
-            .child(
-                Button::new("larger-text")
-                    .outline()
-                    .small()
-                    .icon(IconName::Plus)
-                    .accessibility_label("Larger text")
-                    .on_click(|_, _, cx| {
-                        Settings::update(cx, |values| values.change_text_size(true));
-                    }),
-            )
-    })
-    .on_reset(
-        |cx| Settings::get(cx).text_size != Values::default().text_size,
-        |_, cx| Settings::update(cx, Values::reset_text_size),
-    )
+fn pace(cx: &App) -> impl IntoElement + use<> {
+    const PACES: [(Pace, &str); 2] = [(Pace::Normal, "Normal"), (Pace::Gentle, "Gentle")];
+    let selected = Settings::get(cx).pace;
+    RadioGroup::horizontal("pace")
+        .selected_index(PACES.iter().position(|(pace, _)| *pace == selected))
+        .children(PACES.map(|(_, label)| Radio::new(label).label(label)))
+        .on_change(|index, _, cx| {
+            let pace = PACES[*index].0;
+            Settings::update(cx, |values| values.pace = pace);
+        })
+}
+
+fn text_size(cx: &App) -> impl IntoElement + use<> {
+    h_flex()
+        .gap_1()
+        .child(
+            Button::new("smaller-text")
+                .outline()
+                .small()
+                .icon(IconName::Minus)
+                .accessibility_label("Smaller text")
+                .on_click(|_, _, cx| {
+                    Settings::update(cx, |values| values.change_text_size(false));
+                }),
+        )
+        .child(
+            div()
+                .w_8()
+                .text_center()
+                .text_size(BODY)
+                .font_features(tabular())
+                .child(text!(Settings::get(cx).text_size.to_string())),
+        )
+        .child(
+            Button::new("larger-text")
+                .outline()
+                .small()
+                .icon(IconName::Plus)
+                .accessibility_label("Larger text")
+                .on_click(|_, _, cx| {
+                    Settings::update(cx, |values| values.change_text_size(true));
+                }),
+        )
 }
 
 /// Asks whether the app removes the devices of all networks.

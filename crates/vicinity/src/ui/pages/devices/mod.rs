@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Task, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Stateful,
+    Styled as _, Subscription, Task, Window,
     base::actions::Cancel,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
@@ -42,7 +42,7 @@ use crate::{
     settings::Settings,
     theme::BODY,
     ui::{
-        elements::{banner, caption, copy, empty, notice},
+        elements::{banner, banner_text, caption, copy, empty, notice},
         sidebar, table,
     },
 };
@@ -416,7 +416,6 @@ impl DevicesPage {
         let model = self.model.read(cx);
         let theme = cx.theme();
         let mut banners = Vec::new();
-        let text = |text: SharedString| div().flex_1().min_w_0().child(text);
         if let Some(error) = model.error() {
             let button = if matches!(error, Error::LocalNetworkDenied) {
                 Button::new("local-network-settings")
@@ -431,7 +430,7 @@ impl DevicesPage {
                 .flex_1()
                 .min_w_0()
                 .gap_3()
-                .child(text(format!("{error}.").into()))
+                .child(banner_text(format!("{error}.")))
                 .child(button.outline().small());
             let banner = banner(IconName::CircleAlert, theme.red, content, cx);
             banners.push(banner.into_any_element());
@@ -455,7 +454,7 @@ impl DevicesPage {
             let content = h_flex()
                 .flex_1()
                 .gap_2()
-                .child(text(format::count(new, "new device").into()))
+                .child(banner_text(format::count(new, "new device")))
                 .child(
                     Button::new("show-new")
                         .ghost()
@@ -477,7 +476,12 @@ impl DevicesPage {
     }
 
     /// Shows both devices with the same address side by side.
-    fn render_conflict(&self, index: usize, conflict: &AddressConflict, cx: &Context<Self>) -> Div {
+    fn render_conflict(
+        &self,
+        index: usize,
+        conflict: &AddressConflict,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let model = self.model.read(cx);
         let owners = conflict.owners.iter().enumerate().map(|(position, mac)| {
             let key = DeviceKey::Mac(*mac);
@@ -495,12 +499,12 @@ impl DevicesPage {
             .flex_1()
             .min_w_0()
             .gap_2()
-            .child(div().flex_1().min_w_0().child(format!(
+            .child(banner_text(format!(
                 "These devices use the same address, {}. Restart both of them.",
                 conflict.address
             )))
             .children(owners.collect::<Vec<_>>());
-        banner(IconName::TriangleAlert, cx.theme().yellow, content, cx)
+        banner(IconName::TriangleAlert, cx.theme().yellow, content, cx).id(("conflict", index))
     }
 
     /// Explains why the list has no rows.
@@ -754,10 +758,8 @@ mod tests {
         enter("22, 80-70", cx);
         assert!(problem(cx).unwrap().contains("“80-70”"));
         let shows_problem = |cx: &mut TestAppContext| {
-            test.update(cx, |window, _| {
-                let texts = gpui_kit::base::test_support::texts(window);
-                texts.iter().any(|text| text.text().contains("“80-70”"))
-            })
+            let spoken = test.spoken(cx);
+            spoken.iter().any(|text| text.contains("“80-70”"))
         };
         assert!(shows_problem(cx));
         assert_eq!(checks(&test), [""; 0]);

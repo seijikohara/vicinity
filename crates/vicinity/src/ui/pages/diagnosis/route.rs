@@ -5,12 +5,12 @@
 
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, canvas,
+    ParentElement as _, PathBuilder, Pixels, Role, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, canvas,
     component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex},
     div, point,
     prelude::FluentBuilder as _,
-    px, transparent_black,
+    px, text, transparent_black,
 };
 use vicinity_core::{
     diagnosis::{Diagnosis, Health, Measurements, Stage, StageReport, percent},
@@ -214,12 +214,8 @@ fn circle(icon: IconName, size: f32, area: Hsla, border: Hsla, color: Hsla) -> D
     )
 }
 
-fn name(text: impl Into<SharedString>) -> Div {
-    div()
-        .max_w_full()
-        .truncate()
-        .text_size(BODY)
-        .child(text.into())
+fn name(text: impl IntoElement) -> Div {
+    div().max_w_full().truncate().text_size(BODY).child(text)
 }
 
 /// The start of the line. The Mac has no measurements of its own.
@@ -235,7 +231,7 @@ fn render_mac(cx: &App) -> impl IntoElement + use<> {
             theme.border,
             theme.muted_foreground,
         ))
-        .child(name("This Mac"))
+        .child(name(text!("This Mac")))
 }
 
 fn render_station(

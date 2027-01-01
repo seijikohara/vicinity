@@ -1,12 +1,19 @@
 //! Messages about finished operations.
 
 use gpui_kit::{
-    App, SharedString, Window,
+    App, IntoElement as _, ParentElement as _, Rems, SharedString, Styled as _, Window,
     component::{
-        WindowExt as _,
+        StyledExt as _, WindowExt as _,
         notification::{Notification, NotificationType},
+        v_flex,
     },
+    div,
+    prelude::FluentBuilder as _,
+    rems, text,
 };
+
+/// The height of a line, as in the notifications of GPUI Kit.
+const LINE_HEIGHT: Rems = rems(1.25);
 
 /// The identity of the messages. A new message replaces the previous one.
 struct Notice;
@@ -32,19 +39,25 @@ pub fn failed(
     window.push_notification(notice.autohide(false), cx);
 }
 
+/// Creates a message whose texts VoiceOver reads.
+///
+/// The title and the message of the `Notification` are strings without a node.
 fn notice(
     kind: NotificationType,
     title: impl Into<SharedString>,
     message: impl Into<SharedString>,
 ) -> Notification {
-    let message = message.into();
-    let notice = Notification::new()
+    let (title, message) = (title.into(), message.into());
+    Notification::new()
         .id::<Notice>()
         .with_type(kind)
-        .title(title);
-    if message.is_empty() {
-        notice
-    } else {
-        notice.message(message)
-    }
+        .content(move |_, _, _| {
+            let line = || div().text_sm().line_height(LINE_HEIGHT);
+            v_flex()
+                .child(line().font_semibold().child(text!(title.clone())))
+                .when(!message.is_empty(), |this| {
+                    this.child(line().child(text!(message.clone())))
+                })
+                .into_any_element()
+        })
 }

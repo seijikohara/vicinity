@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Pixels,
-    PlatformInput, TestAppContext, Window, WindowAppearance, base::Root, point, px, size,
-    test::TestWindowExt as _,
+    PlatformInput, TestAppContext, VisualTestContext, Window, WindowAppearance, base::Root, point,
+    px, size, test::TestWindowExt as _,
 };
 
 use super::{Page, Shell};
@@ -117,6 +117,33 @@ impl TestWindow {
             .unwrap();
         cx.run_until_parked();
         result
+    }
+
+    /// Returns the names, the values, and the descriptions that VoiceOver reads.
+    pub fn spoken(&self, cx: &mut TestAppContext) -> Vec<String> {
+        VisualTestContext::from_window(self.window, cx).simulate_accessibility_activation();
+        // The function `update` draws the window before the step.
+        let tree = self.update(cx, |window, _| window.debug_a11y_tree_json().unwrap());
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap().values();
+        nodes
+            .flat_map(|node| {
+                ["label", "value", "description"].map(|key| node["aria"][key].as_str())
+            })
+            .flatten()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Fails if VoiceOver does not read one of the texts.
+    pub fn expect_spoken(&self, cx: &mut TestAppContext, texts: &[&str]) {
+        let spoken = self.spoken(cx);
+        for text in texts {
+            assert!(
+                spoken.iter().any(|spoken| spoken == text),
+                "VoiceOver does not read {text:?}: {spoken:#?}"
+            );
+        }
     }
 
     /// Moves the keyboard focus to a button with the Tab key.
