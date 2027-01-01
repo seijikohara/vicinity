@@ -7836,6 +7836,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "socket2",
+ "tempfile",
  "thiserror 2.0.28",
  "uuid",
  "vicinity_core",
