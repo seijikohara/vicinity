@@ -3,8 +3,9 @@
 use std::net::IpAddr;
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Rems,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    App, Context, DefiniteLength, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -18,7 +19,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative, rems,
+    px, relative, rems, text,
 };
 use jiff::Timestamp;
 use vicinity_core::{
@@ -39,7 +40,7 @@ use crate::{
     theme::{BODY, tabular},
     ui::{
         dialogs,
-        elements::{caption, facts, failure, field, quiet_icon, section},
+        elements::{button_caption, caption, facts, failure, field, quiet_icon, readable, section},
     },
 };
 
@@ -47,6 +48,8 @@ use crate::{
 const HISTORY: usize = 20;
 /// The width of the numbers in the list of the open ports.
 const PORT_WIDTH: Rems = rems(3.);
+/// The height of a line in an explanation.
+const EXPLANATION_LINE: DefiniteLength = relative(1.45);
 /// Explains what the identification sends.
 const IDENTIFICATION: &str = "“Identify services” connects to each open port of this device. A \
                               service that sends nothing gets a request for its start page, \
@@ -169,7 +172,7 @@ impl DevicesPage {
                     .min_w_0()
                     .truncate()
                     .text_size(BODY)
-                    .child(name.to_owned())
+                    .child(text!(name.to_owned()))
             })
             .child(close);
         v_flex()
@@ -199,9 +202,9 @@ impl DevicesPage {
         Button::new("kind")
             .outline()
             .small()
+            .accessibility_label(format!("Kind of the device: {label}"))
             .label(label)
             .dropdown_caret(true)
-            .accessibility_label("Kind of the device")
             .dropdown_menu(move |menu, _, _| {
                 let item = |label: String, kind: Option<DeviceKind>| {
                     let page = page.clone();
@@ -330,7 +333,7 @@ impl DevicesPage {
             .label(selected.label())
             .dropdown_caret(true)
             .disabled(is_running)
-            .accessibility_label("Ports to check")
+            .accessibility_label(format!("Ports to check: {}", selected.label()))
             .dropdown_menu(move |menu, _, _| {
                 PortScope::ALL.into_iter().fold(menu, |menu, scope| {
                     let page = page.clone();
@@ -502,8 +505,10 @@ fn main_address(record: &DeviceRecord) -> Option<IpAddr> {
     ipv4.or(record.addresses.first()).copied()
 }
 
+/// Shows a [`caption`] with several lines. The place of the call identifies the text.
+#[track_caller]
 fn explanation(text: impl Into<SharedString>, cx: &App) -> Div {
-    caption(text, cx).line_height(relative(1.45))
+    caption(text, cx).line_height(EXPLANATION_LINE)
 }
 
 /// Shows an address with a button that copies it.
@@ -512,7 +517,7 @@ fn copyable(value: String) -> impl IntoElement {
     h_flex()
         .items_start()
         .gap_1()
-        .child(div().flex_1().min_w_0().child(value.clone()))
+        .child(div().flex_1().min_w_0().child(text!(value.clone())))
         .child(
             Clipboard::new(SharedString::from(label.clone()))
                 .value(value)
@@ -540,7 +545,7 @@ fn render_facts(device: Option<&Device>, vendor: Option<&str>, cx: &App) -> Div 
     ];
     let rows = rows
         .into_iter()
-        .filter_map(|(name, value)| Some((name, value?)));
+        .filter_map(|(name, value)| Some((name, readable(value?))));
     v_flex()
         .gap_1()
         .child(section("Device"))
@@ -557,12 +562,18 @@ fn render_services(device: &Device, cx: &App) -> Option<Div> {
     if device.services.is_empty() {
         return None;
     }
-    let rows = device.services.iter().map(|service| {
+    let rows = device.services.iter().enumerate().map(|(index, service)| {
         h_flex()
+            .id(("service", index))
             .justify_between()
             .gap_3()
             .text_size(BODY)
-            .child(div().min_w_0().truncate().child(service.label().to_owned()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(text!(service.label().to_owned())),
+            )
             .children(service.port.map(|port| {
                 caption(format!("Port {port}"), cx)
                     .flex_none()
@@ -596,8 +607,15 @@ fn methods(device: &Device) -> Vec<&'static str> {
 
 fn render_reasons(device: &Device) -> Div {
     let reasons = &device.classification.reasons;
-    let kind = (!reasons.is_empty()).then(|| ("Kind", v_flex().children(reasons.iter().cloned())));
-    let found_by = ("Found by", v_flex().child(methods(device).join(", ")));
+    let kind = (!reasons.is_empty()).then(|| {
+        let reasons = reasons.iter().enumerate();
+        let reasons = reasons.map(|(index, reason)| text!(id = ("reason", index), reason.clone()));
+        ("Kind", v_flex().children(reasons))
+    });
+    let found_by = (
+        "Found by",
+        v_flex().child(text!(methods(device).join(", "))),
+    );
     v_flex()
         .gap_1()
         .child(section("How Vicinity knows"))
@@ -735,11 +753,11 @@ fn render_port(
         .child(row)
         .when(!lines.is_empty(), |this| {
             this.child(
-                v_flex()
-                    .pl(PORT_WIDTH)
-                    .ml_2()
-                    .pb_1()
-                    .children(lines.into_iter().map(|line| explanation(line, cx))),
+                v_flex().pl(PORT_WIDTH).ml_2().pb_1().children(
+                    lines
+                        .into_iter()
+                        .map(|line| button_caption(line, cx).line_height(EXPLANATION_LINE)),
+                ),
             )
         })
 }
@@ -760,8 +778,15 @@ fn describe(change: &Change) -> String {
 }
 
 fn render_history(record: &DeviceRecord, events: &[Event], cx: &App) -> Div {
-    let line = |icon: IconName, text: String, at: Timestamp| -> AnyElement {
+    let rows = events.iter().enumerate().map(|(index, event)| {
+        let icon = match event.change {
+            Change::Appeared => IconName::Plus,
+            Change::Returned => IconName::ArrowUp,
+            Change::Disappeared => IconName::ArrowDown,
+            Change::AddressChanged { .. } => IconName::RefreshCw,
+        };
         h_flex()
+            .id(("event", index))
             .items_start()
             .gap_2()
             .text_size(BODY)
@@ -770,26 +795,16 @@ fn render_history(record: &DeviceRecord, events: &[Event], cx: &App) -> Div {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(text)
-                    .child(caption(format::date_time(at), cx).font_features(tabular())),
+                    .child(text!(describe(&event.change)))
+                    .child(caption(format::date_time(event.at), cx).font_features(tabular())),
             )
-            .into_any_element()
-    };
-    let rows = events.iter().map(|event| {
-        let icon = match event.change {
-            Change::Appeared => IconName::Plus,
-            Change::Returned => IconName::ArrowUp,
-            Change::Disappeared => IconName::ArrowDown,
-            Change::AddressChanged { .. } => IconName::RefreshCw,
-        };
-        line(icon, describe(&event.change), event.at)
     });
     v_flex()
         .gap_2()
         .child(section("History"))
         .child(facts([
-            ("First seen", format::date_time(record.first_seen)),
-            ("Last seen", format::date_time(record.last_seen)),
+            ("First seen", readable(format::date_time(record.first_seen))),
+            ("Last seen", readable(format::date_time(record.last_seen))),
         ]))
         .children(rows)
 }

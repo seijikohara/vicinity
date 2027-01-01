@@ -177,10 +177,12 @@ pub(super) fn render(
         .filter(|(start, end)| *start <= now && now.duration_since(*end) < SPAN)
         .collect();
     let has_tests = !tests.is_empty();
+    let scale = Scale::new(stage, &points);
     let label = format!(
-        "{}. {summary}. {} without an answer.{}",
+        "{}. {summary}. {} without an answer. The axis ends at {}.{}",
         title(stage),
         format::count(lost, "request"),
+        value(scale.highest, scale.unit),
         if has_tests {
             " A speed test affects a part of the results."
         } else {
@@ -189,7 +191,7 @@ pub(super) fn render(
     );
     let theme = cx.theme();
     let drawing = Drawing {
-        scale: Scale::new(stage, &points),
+        scale,
         ranges: usual_ranges(&points),
         points,
         tests,
