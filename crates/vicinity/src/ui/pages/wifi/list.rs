@@ -474,7 +474,8 @@ impl TableDelegate for NetworkTable {
         div().id(("network", index)).cursor_default().when_some(
             self.rows[index].security.weakness(),
             |this, weakness| {
-                this.tooltip(move |window, cx| Tooltip::new(weakness).build(window, cx))
+                this.aria_description(weakness)
+                    .tooltip(move |window, cx| Tooltip::new(weakness).build(window, cx))
             },
         )
     }

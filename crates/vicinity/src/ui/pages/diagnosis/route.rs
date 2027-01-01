@@ -78,13 +78,11 @@ impl Station {
 
     /// Describes the state in one or two words.
     fn state(&self) -> &'static str {
-        match self.health {
+        problem_text(self.health).unwrap_or(match self.health {
             Health::Good if self.is_affected => "Affected",
             Health::Good => "Good",
-            Health::Impaired => "Needs attention",
-            Health::Failed => "Problem",
-            Health::NotApplicable | Health::Unknown => "No result",
-        }
+            _ => "No result",
+        })
     }
 
     fn size(&self) -> f32 {
@@ -153,8 +151,17 @@ pub(super) const fn icon(stage: Stage) -> IconName {
     }
 }
 
+/// Describes a problem in one or two words.
+pub const fn problem_text(health: Health) -> Option<&'static str> {
+    match health {
+        Health::Impaired => Some("Needs attention"),
+        Health::Failed => Some("Problem"),
+        Health::Good | Health::NotApplicable | Health::Unknown => None,
+    }
+}
+
 /// Returns the symbol that repeats the meaning of a color.
-pub(super) const fn health_icon(health: Health) -> IconName {
+pub const fn health_icon(health: Health) -> IconName {
     match health {
         Health::Good => IconName::CircleCheck,
         Health::Impaired => IconName::TriangleAlert,

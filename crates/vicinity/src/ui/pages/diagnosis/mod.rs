@@ -27,7 +27,8 @@ use jiff::Timestamp;
 use vicinity_core::diagnosis::{Diagnosis, Health, Stage};
 use vicinity_macos::{local_network, monitor::Snapshot};
 
-use self::route::{Station, health_icon};
+use self::route::Station;
+pub use self::route::{health_icon, problem_text};
 use crate::{
     actions::{Refresh, dispatch},
     assets::IconName,

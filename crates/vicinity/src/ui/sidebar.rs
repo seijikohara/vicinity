@@ -19,6 +19,7 @@ use vicinity_core::{
 use super::{
     Page, Shell,
     elements::{badge, button_caption, caption, quiet_icon},
+    pages::{health_icon, problem_text},
 };
 use crate::{
     assets::IconName,
@@ -93,10 +94,17 @@ impl Shell {
         let counts = (page == Page::Devices)
             .then(|| DeviceCounts::of(&devices, cx))
             .flatten();
-        let name = counts.map_or(page.label().into(), |counts| {
-            let texts = [Some(page.label().to_owned()), Some(counts.all), counts.new];
-            texts.into_iter().flatten().collect::<Vec<_>>().join(", ")
-        });
+        let (all, new) = counts.map_or((None, None), |counts| (Some(counts.all), counts.new));
+        let problem = (page == Page::Diagnosis)
+            .then(|| problem_text(problem(&self.connection, cx)?))
+            .flatten();
+        let texts = [
+            Some(page.label().to_owned()),
+            all,
+            new,
+            problem.map(Into::into),
+        ];
+        let name = texts.into_iter().flatten().collect::<Vec<_>>().join(", ");
         SidebarMenuItem::new(page.label())
             .id(page.label())
             .accessibility_label(name)
@@ -172,16 +180,18 @@ impl Shell {
     }
 }
 
-/// Shows that the connection has a problem.
-fn problem_mark(connection: &Entity<Connection>, cx: &App) -> Option<Div> {
+/// Returns the worst state of the connection, if the connection has a problem.
+fn problem(connection: &Entity<Connection>, cx: &App) -> Option<Health> {
     let diagnosis = connection.read(cx).diagnosis()?;
     let health = diagnosis.stages.iter().map(|part| part.health).max()?;
-    let icon = match health {
-        Health::Impaired => IconName::TriangleAlert,
-        Health::Failed => IconName::CircleAlert,
-        _ => return None,
-    };
-    Some(div().child(Icon::new(icon).small().text_color(health_color(health, cx))))
+    (health >= Health::Impaired).then_some(health)
+}
+
+/// Shows that the connection has a problem.
+fn problem_mark(connection: &Entity<Connection>, cx: &App) -> Option<Div> {
+    let health = problem(connection, cx)?;
+    let icon = Icon::new(health_icon(health));
+    Some(div().child(icon.small().text_color(health_color(health, cx))))
 }
 
 /// The texts with the number of the devices.

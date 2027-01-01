@@ -23,7 +23,8 @@ fn voiceover_reads_the_diagnosis(cx: &mut TestAppContext) {
     test.expect_spoken(
         cx,
         &[
-            // The current network
+            // The pages and the current network
+            "Diagnosis, Problem",
             "Hinoki",
             "This Mac: 192.168.4.23",
             "Devices, 16, 2 new",
@@ -95,6 +96,7 @@ fn voiceover_reads_the_networks_and_the_interfaces(cx: &mut TestAppContext) {
             "Hinoki, Connected, 5 GHz, channel 36, 80 MHz, -54 dBm, Excellent, Wi-Fi 6, \
              security: WPA2/WPA3, 24:5a:4c:10:20:31",
             "security: Open",
+            "Everyone nearby can read data that apps do not encrypt.",
         ],
     );
     test.update(cx, |window, cx| window.press("cmd-4", cx));
