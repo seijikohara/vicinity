@@ -40,6 +40,8 @@ pub(super) const ROW_HEIGHT: Pixels = px(32.);
 pub(super) const BORDER: Pixels = px(1.);
 const NAME_MIN_WIDTH: f32 = 140.;
 const MIN_WIDTH: f32 = 64.;
+/// The badge of the network of this Mac.
+const CONNECTED: &str = "Connected";
 /// The narrowest table with all columns.
 const WIDE: f32 = 868.;
 
@@ -222,20 +224,14 @@ fn short_name(standard: Standard) -> &'static str {
 
 /// Shows the strength as a number and as a bar. The `Progress` of GPUI Kit
 /// describes a running task to a screen reader, so it cannot show a strength.
-fn render_signal(rssi: i32, cx: &App) -> Div {
+fn render_signal(rssi: i32, text: SharedString, cx: &App) -> Div {
     /// The limits of the bar in dBm.
     const RANGE: (i32, i32) = (-90, -30);
     let theme = cx.theme();
     let share = (rssi - RANGE.0) as f32 / (RANGE.1 - RANGE.0) as f32;
     h_flex()
         .gap_2()
-        .child(
-            div()
-                .w(px(28.))
-                .flex_none()
-                .text_right()
-                .child(rssi.to_string()),
-        )
+        .child(div().w(px(28.)).flex_none().text_right().child(text))
         .child(
             div()
                 .w(px(48.))
@@ -252,8 +248,16 @@ fn render_signal(rssi: i32, cx: &App) -> Div {
         )
 }
 
+/// Returns the protection, or a word that describes a network without protection.
+const fn security_text(security: Security) -> &'static str {
+    match security {
+        Security::Open => "Open",
+        security => security.name(),
+    }
+}
+
 /// Shows the protection. An icon marks an outdated one.
-pub(super) fn render_security(security: Security, cx: &App) -> Div {
+fn render_security(security: Security, cx: &App) -> Div {
     let is_weak = security.weakness().is_some();
     let warning = cx.theme().yellow;
     h_flex()
@@ -265,10 +269,7 @@ pub(super) fn render_security(security: Security, cx: &App) -> Div {
                     .text_color(warning),
             )
         })
-        .child(match security {
-            Security::Open => "Open",
-            security => security.name(),
-        })
+        .child(security_text(security))
 }
 
 /// What identifies a network in the list.
@@ -345,6 +346,37 @@ impl NetworkTable {
         table::table(state, "Networks nearby", ROW_HEIGHT)
     }
 
+    /// Returns the text of a cell without the badge.
+    fn text(&self, network: &WifiNetwork, column: Column) -> SharedString {
+        let channel = network.channel;
+        match column {
+            Column::Name => name(network.ssid.as_deref(), self.access),
+            Column::Bssid => network.bssid.map_or("–".into(), |id| id.to_string().into()),
+            Column::Band => channel.band.name().into(),
+            Column::Channel => channel.number.to_string().into(),
+            Column::Width => format!("{} MHz", channel.width.mhz()).into(),
+            Column::Signal => network.rssi.to_string().into(),
+            Column::Standard => network.standard.map_or("–", short_name).into(),
+            Column::Security => security_text(network.security).into(),
+        }
+    }
+
+    /// Returns the text that VoiceOver reads for a cell. The text also describes a
+    /// value that needs the name of its column.
+    fn describe(&self, network: &WifiNetwork, column: Column) -> SharedString {
+        let text = self.text(network, column);
+        match column {
+            Column::Name if network.is_current => format!("{text}, {CONNECTED}").into(),
+            Column::Channel => format!("channel {text}").into(),
+            Column::Signal => {
+                let quality = SignalQuality::of(network.rssi).name();
+                format!("{text} dBm, {quality}").into()
+            }
+            Column::Security => format!("security: {text}").into(),
+            _ => text,
+        }
+    }
+
     /// Returns the height that shows all rows.
     pub fn height(rows: usize) -> Pixels {
         // A table without rows has space for the explanation.
@@ -414,18 +446,23 @@ impl TableDelegate for NetworkTable {
         Some(SharedString::from(key).into())
     }
 
+    fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
+        let network = self.rows.get(row)?;
+        Some(self.describe(network, self.columns[column]))
+    }
+
+    /// Returns the visible values. The long BSSID comes last.
     fn row_label(&self, index: usize, _: &App) -> Option<SharedString> {
         let network = self.rows.get(index)?;
-        let label = format!(
-            "{}, {}, channel {}, {} dBm, {}, security: {}",
-            name(network.ssid.as_deref(), self.access),
-            network.channel.band.name(),
-            network.channel.number,
-            network.rssi,
-            SignalQuality::of(network.rssi).name(),
-            network.security.name()
-        );
-        Some(label.into())
+        let columns = self.columns.iter().copied();
+        let (last, first): (Vec<_>, Vec<_>) = columns.partition(|column| *column == Column::Bssid);
+        let texts: Vec<_> = first
+            .into_iter()
+            .chain(last)
+            .map(|column| self.describe(network, column))
+            .filter(|text| text.contains(char::is_alphanumeric))
+            .collect();
+        Some(texts.join(", ").into())
     }
 
     fn render_tr(
@@ -437,7 +474,8 @@ impl TableDelegate for NetworkTable {
         div().id(("network", index)).cursor_default().when_some(
             self.rows[index].security.weakness(),
             |this, weakness| {
-                this.tooltip(move |window, cx| Tooltip::new(weakness).build(window, cx))
+                this.aria_description(weakness)
+                    .tooltip(move |window, cx| Tooltip::new(weakness).build(window, cx))
             },
         )
     }
@@ -451,7 +489,9 @@ impl TableDelegate for NetworkTable {
     ) -> impl IntoElement {
         let network = &self.rows[row];
         let muted = cx.theme().muted_foreground;
-        match self.columns[column] {
+        let column = self.columns[column];
+        let text = self.text(network, column);
+        match column {
             Column::Name => h_flex()
                 .size_full()
                 .gap_2()
@@ -459,20 +499,15 @@ impl TableDelegate for NetworkTable {
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(name(network.ssid.as_deref(), self.access))
+                        .child(text)
                         .when(network.ssid.is_none(), |this| this.text_color(muted)),
                 )
                 .when(network.is_current, |this| {
-                    this.child(badge("Connected", Tag::primary()))
+                    this.child(badge(CONNECTED, Tag::primary()))
                 }),
-            Column::Bssid => {
-                table::text(network.bssid.map_or("–".into(), |id| id.to_string())).text_color(muted)
-            }
-            Column::Band => table::text(network.channel.band.name()),
-            Column::Channel => table::text(network.channel.number.to_string()),
-            Column::Width => table::text(format!("{} MHz", network.channel.width.mhz())),
-            Column::Signal => render_signal(network.rssi, cx).size_full(),
-            Column::Standard => table::text(network.standard.map_or("–", short_name)),
+            Column::Bssid => table::text(text).text_color(muted),
+            Column::Band | Column::Channel | Column::Width | Column::Standard => table::text(text),
+            Column::Signal => render_signal(network.rssi, text, cx).size_full(),
             Column::Security => render_security(network.security, cx).size_full(),
         }
     }

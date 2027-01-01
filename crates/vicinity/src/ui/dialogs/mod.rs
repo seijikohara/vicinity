@@ -10,7 +10,7 @@ use gpui_kit::{
         dialog::{DialogEntrance, DialogFooter},
         v_flex,
     },
-    px,
+    px, text,
 };
 use vicinity_core::device::DeviceKey;
 
@@ -31,9 +31,11 @@ pub fn about(window: &mut Window, cx: &mut App) {
         let content = v_flex()
             .gap_2()
             .text_size(BODY)
-            .child(format!("Version {VERSION}"))
+            .child(text!(format!("Version {VERSION}")))
             .children(BUILD.map(|build| caption(build, cx)))
-            .child("Shows the devices of your network, and finds out why a connection is slow.")
+            .child(text!(
+                "Shows the devices of your network, and finds out why a connection is slow."
+            ))
             .child(caption(
                 "Free software with the MIT license. All measurements and records stay on this \
                  Mac.",

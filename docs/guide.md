@@ -611,6 +611,7 @@ Vicinity makes sure that your Mac is still in the same network before an operati
 | --- | --- |
 | The devices of each network with names, notes, addresses, and history, and the names of the networks | `~/Library/Application Support/Vicinity/devices.json` |
 | The settings and the position of the window | `~/Library/Preferences/io.github.seijikohara.vicinity.plist` |
+| The process ID of the running app. Vicinity locks the file, and therefore runs only once. | `io.github.seijikohara.vicinity.lock` in the temporary folder of your account (`$TMPDIR`) |
 
 - **Measurements:** Vicinity does not store the measurements of the connection. The measurements disappear when you quit the app.
 - **History:** The history contains at most 1,000 events for each network.

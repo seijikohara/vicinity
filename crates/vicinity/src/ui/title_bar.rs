@@ -43,6 +43,7 @@ impl Shell {
                         div()
                             .id("page-title")
                             .role(Role::Heading)
+                            .aria_label(self.page().label())
                             .text_size(BODY)
                             .font_semibold()
                             .child(self.page().label()),

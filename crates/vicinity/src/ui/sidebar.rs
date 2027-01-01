@@ -9,9 +9,7 @@ use gpui_kit::{
         tag::Tag,
         v_flex,
     },
-    div,
-    prelude::FluentBuilder as _,
-    px, rems,
+    div, px, rems, text,
 };
 use vicinity_core::{
     diagnosis::Health,
@@ -20,7 +18,8 @@ use vicinity_core::{
 
 use super::{
     Page, Shell,
-    elements::{badge, caption, quiet_icon},
+    elements::{badge, button_caption, caption, quiet_icon},
+    pages::{health_icon, problem_text},
 };
 use crate::{
     assets::IconName,
@@ -91,8 +90,24 @@ impl Shell {
     fn page_item(&self, page: Page, cx: &mut Context<Self>) -> SidebarMenuItem {
         let connection = self.connection.clone();
         let devices = self.devices.clone();
+        // The marks on the right have no node of their own.
+        let counts = (page == Page::Devices)
+            .then(|| DeviceCounts::of(&devices, cx))
+            .flatten();
+        let (all, new) = counts.map_or((None, None), |counts| (Some(counts.all), counts.new));
+        let problem = (page == Page::Diagnosis)
+            .then(|| problem_text(problem(&self.connection, cx)?))
+            .flatten();
+        let texts = [
+            Some(page.label().to_owned()),
+            all,
+            new,
+            problem.map(Into::into),
+        ];
+        let name = texts.into_iter().flatten().collect::<Vec<_>>().join(", ");
         SidebarMenuItem::new(page.label())
             .id(page.label())
+            .accessibility_label(name)
             .icon(Icon::new(page.icon()).small())
             .active(page == self.page())
             .text_size(BODY)
@@ -140,7 +155,13 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(div().text_size(BODY).font_medium().truncate().child(name))
+                    .child(
+                        div()
+                            .text_size(BODY)
+                            .font_medium()
+                            .truncate()
+                            .child(text!(name)),
+                    )
                     .children(address.map(|address| {
                         caption(format!("This Mac: {address}"), cx).font_features(tabular())
                     }))
@@ -159,31 +180,46 @@ impl Shell {
     }
 }
 
-/// Shows that the connection has a problem.
-fn problem_mark(connection: &Entity<Connection>, cx: &App) -> Option<Div> {
+/// Returns the worst state of the connection, if the connection has a problem.
+fn problem(connection: &Entity<Connection>, cx: &App) -> Option<Health> {
     let diagnosis = connection.read(cx).diagnosis()?;
     let health = diagnosis.stages.iter().map(|part| part.health).max()?;
-    let icon = match health {
-        Health::Impaired => IconName::TriangleAlert,
-        Health::Failed => IconName::CircleAlert,
-        _ => return None,
-    };
-    Some(div().child(Icon::new(icon).small().text_color(health_color(health, cx))))
+    (health >= Health::Impaired).then_some(health)
+}
+
+/// Shows that the connection has a problem.
+fn problem_mark(connection: &Entity<Connection>, cx: &App) -> Option<Div> {
+    let health = problem(connection, cx)?;
+    let icon = Icon::new(health_icon(health));
+    Some(div().child(icon.small().text_color(health_color(health, cx))))
+}
+
+/// The texts with the number of the devices.
+struct DeviceCounts {
+    all: String,
+    new: Option<String>,
+}
+
+impl DeviceCounts {
+    fn of(devices: &Entity<Devices>, cx: &App) -> Option<Self> {
+        let devices = devices.read(cx);
+        let new = devices.new_count();
+        Some(Self {
+            all: format::digits(devices.record()?.devices.len()),
+            new: (new > 0).then(|| format!("{new} new")),
+        })
+    }
 }
 
 /// Shows the number of the devices, and of the new devices.
 fn device_count(devices: &Entity<Devices>, cx: &App) -> Option<Div> {
-    let devices = devices.read(cx);
-    let count = devices.record()?.devices.len();
-    let new = devices.new_count();
+    let counts = DeviceCounts::of(devices, cx)?;
     Some(
         h_flex()
             .flex_none()
             .gap_1p5()
-            .when(new > 0, |this| {
-                this.child(badge(format!("{new} new"), Tag::primary()))
-            })
-            .child(caption(format::digits(count), cx).font_features(tabular())),
+            .children(counts.new.map(|new| badge(new, Tag::primary())))
+            .child(button_caption(counts.all, cx).font_features(tabular())),
     )
 }
 
@@ -207,7 +243,8 @@ mod tests {
                 .into_iter()
                 .filter(|page| {
                     let item = window.within(row(*page)).find("sidebar-item");
-                    assert_eq!(item.label(), Some(page.label()));
+                    // The name of the devices ends with their number.
+                    assert!(item.label().unwrap().starts_with(page.label()));
                     item.selected() == Some(true)
                 })
                 .collect()

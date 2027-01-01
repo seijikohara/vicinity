@@ -5,12 +5,12 @@
 
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, canvas,
+    ParentElement as _, PathBuilder, Pixels, Role, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, canvas,
     component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex},
     div, point,
     prelude::FluentBuilder as _,
-    px, transparent_black,
+    px, text, transparent_black,
 };
 use vicinity_core::{
     diagnosis::{Diagnosis, Health, Measurements, Stage, StageReport, percent},
@@ -78,13 +78,11 @@ impl Station {
 
     /// Describes the state in one or two words.
     fn state(&self) -> &'static str {
-        match self.health {
+        problem_text(self.health).unwrap_or(match self.health {
             Health::Good if self.is_affected => "Affected",
             Health::Good => "Good",
-            Health::Impaired => "Needs attention",
-            Health::Failed => "Problem",
-            Health::NotApplicable | Health::Unknown => "No result",
-        }
+            _ => "No result",
+        })
     }
 
     fn size(&self) -> f32 {
@@ -153,8 +151,17 @@ pub(super) const fn icon(stage: Stage) -> IconName {
     }
 }
 
+/// Describes a problem in one or two words.
+pub const fn problem_text(health: Health) -> Option<&'static str> {
+    match health {
+        Health::Impaired => Some("Needs attention"),
+        Health::Failed => Some("Problem"),
+        Health::Good | Health::NotApplicable | Health::Unknown => None,
+    }
+}
+
 /// Returns the symbol that repeats the meaning of a color.
-pub(super) const fn health_icon(health: Health) -> IconName {
+pub const fn health_icon(health: Health) -> IconName {
     match health {
         Health::Good => IconName::CircleCheck,
         Health::Impaired => IconName::TriangleAlert,
@@ -214,12 +221,8 @@ fn circle(icon: IconName, size: f32, area: Hsla, border: Hsla, color: Hsla) -> D
     )
 }
 
-fn name(text: impl Into<SharedString>) -> Div {
-    div()
-        .max_w_full()
-        .truncate()
-        .text_size(BODY)
-        .child(text.into())
+fn name(text: impl IntoElement) -> Div {
+    div().max_w_full().truncate().text_size(BODY).child(text)
 }
 
 /// The start of the line. The Mac has no measurements of its own.
@@ -235,7 +238,7 @@ fn render_mac(cx: &App) -> impl IntoElement + use<> {
             theme.border,
             theme.muted_foreground,
         ))
-        .child(name("This Mac"))
+        .child(name(text!("This Mac")))
 }
 
 fn render_station(

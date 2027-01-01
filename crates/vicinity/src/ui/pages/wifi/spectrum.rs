@@ -45,6 +45,9 @@ const MARGIN: f32 = 6.;
 /// The share of the width that each slope of a network covers.
 const SLOPE: f32 = 0.08;
 
+/// The largest number of networks that VoiceOver reads for the chart.
+const SPOKEN_NETWORKS: usize = 5;
+
 /// The opacity of the background of a name.
 const NAME_SURFACE: f32 = 0.7;
 
@@ -130,6 +133,39 @@ fn describe(load: &ChannelLoad) -> String {
     }
 }
 
+/// Describes the chart for VoiceOver.
+fn summary(analysis: &BandAnalysis, networks: &[WifiNetwork]) -> String {
+    let mut networks: Vec<_> = networks
+        .iter()
+        .filter(|network| network.channel.band == analysis.band)
+        .collect();
+    let busy = analysis
+        .channels
+        .iter()
+        .filter(|load| load.occupancy >= Occupancy::Busy)
+        .count();
+    let mut text = format!(
+        "Channels and signals at {}. {}. {} busy or crowded.",
+        analysis.band.name(),
+        format::count(networks.len(), "network"),
+        format::count(busy, "channel"),
+    );
+    networks.sort_by_key(|network| std::cmp::Reverse(network.rssi));
+    let strongest: Vec<_> = networks
+        .iter()
+        .filter_map(|network| {
+            let name = network.ssid.as_ref()?;
+            Some(format!("{name}, channel {}", network.channel.number))
+        })
+        .take(SPOKEN_NETWORKS)
+        .collect();
+    if !strongest.is_empty() {
+        text.push_str(&format!(" Strongest: {}.", strongest.join("; ")));
+    }
+    text.push_str(&format!(" The axis ends at {STRONGEST:.0} dBm."));
+    text
+}
+
 /// Shows the networks of a band. Returns `None` for a band without channels and
 /// without networks.
 pub(super) fn render(
@@ -147,17 +183,6 @@ pub(super) fn render(
     // The strongest names are the most useful ones, so they come first.
     areas.sort_by_key(|area| (std::cmp::Reverse(area.emphasis), -area.rssi));
     let range = frequencies(&analysis.channels, &areas)?;
-    let busy = analysis
-        .channels
-        .iter()
-        .filter(|load| load.occupancy >= Occupancy::Busy)
-        .count();
-    let label = format!(
-        "Channels and signals at {}. {}. {} busy or crowded.",
-        analysis.band.name(),
-        format::count(areas.len(), "network"),
-        format::count(busy, "channel"),
-    );
     let theme = cx.theme();
     let drawing = Drawing {
         range,
@@ -180,7 +205,7 @@ pub(super) fn render(
     let chart = div()
         .id("spectrum")
         .role(Role::Image)
-        .aria_label(label)
+        .aria_label(summary(analysis, networks))
         .h(px(HEIGHT))
         .text_size(CAPTION)
         .on_hover(cx.listener(|this, is_hovered, _, cx| {
@@ -208,6 +233,7 @@ pub(super) fn render_legend(cx: &App) -> Div {
     ]
     .map(|occupancy| {
         h_flex()
+            .id(occupancy.name())
             .gap_1p5()
             .child(
                 div().h(px(USE_HEIGHT)).flex().items_end().child(
